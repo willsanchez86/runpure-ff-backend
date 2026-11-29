@@ -120,14 +120,33 @@ type Player {
   draftPick: Int
   draftRound: Int
   draftYear: Int
+
+  """
+  Game status on his team's latest weekly injury report, as published (e.g. Questionable).
+  """
+  gameStatus: String
   heightIn: Int
   id: ID!
-  injuryStatus: String
   jerseyNumber: Int
   name: String!
   position: String!
+
+  """Practice participation on that report, as published."""
   practiceStatus: String
   rookieYear: Int
+
+  """
+  Roster designation from players.csv, as published: RES, RSR, RSN, PUP, SUS or EXE; null otherwise.
+  """
+  rosterStatus: String
+
+  """nflverse's roster-status dictionary description of rosterStatus."""
+  rosterStatusDescription: String
+
+  """
+  players.csv's own description of the player's status, e.g. "R/Injured; DFR".
+  """
+  rosterStatusDetail: String
   team: String
   weightLb: Int
   yearsExp: Int

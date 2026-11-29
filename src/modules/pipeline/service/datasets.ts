@@ -27,6 +27,7 @@
 import { toUtcDateTime } from './casts.js';
 import { columnsFor } from './columns.js';
 import {
+  ROSTER_STATUS_COLUMNS,
   DEPTH_CHART_COLUMNS,
   DEPTH_CHART_LOOKUP_COLUMNS,
   GAME_COLUMNS,
@@ -127,6 +128,9 @@ export interface DatasetDef {
   rollover?: SeasonRollover;
   /** Path under env.releaseBase; `season` is ignored for single-file datasets. */
   path: (season: number) => string;
+  /** Full https URL for a file published outside the nflverse-data releases (the roster-status
+   * dictionary); replaces releaseBase + path. Still subject to the host allowlist (§4.2). */
+  url?: string;
   /** True when the file is gzip-compressed. */
   gzip?: boolean;
   /** MySQL table to load into. Required for loading. */
@@ -173,6 +177,13 @@ export const datasets: DatasetDef[] = [
   // Loaded first: every team-code column has a foreign key to it (D9a; ETL spec §7.2).
   { name: 'teams', scope: 'single_file', path: () => 'teams/teams_colors_logos.csv',
     table: 'team', columns: columnsFor(TEAM_COLUMNS), naturalKey: ['team_abbr'] },
+
+  // nflverse's dictionary of roster status codes (owner, 2026-11-29): the only source of each code's
+  // description. A small reference file in the nflreadr package repo, not a data release. Loaded
+  // before players: player.status has a foreign key to it (sql/0017).
+  { name: 'roster_status', scope: 'single_file', path: () => 'dictionary_roster_status.csv',
+    url: 'https://raw.githubusercontent.com/nflverse/nflreadr/main/data-raw/dictionary_roster_status.csv',
+    table: 'roster_status', columns: columnsFor(ROSTER_STATUS_COLUMNS), naturalKey: ['status'] },
 
   // Players before everything that names a player (ADR-0022). The seven provider-ID columns become
   // player_source rows (ADR-0023). Columns the roster load can fill keep a stored value when

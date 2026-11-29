@@ -39,7 +39,7 @@ const writtenColumns = (name: string): string[] =>
 
 test('datasets load parents before the tables that reference them (ADR-0022)', () => {
   assert.deepEqual(datasets.map((dataset) => dataset.name), [
-    'teams', 'players', 'schedules', 'rosters', 'stats_player_week', 'stats_team_week', 'injuries',
+    'teams', 'roster_status', 'players', 'schedules', 'rosters', 'stats_player_week', 'stats_team_week', 'injuries',
     'snap_counts', 'depth_charts', 'pbp',
   ]);
 });
@@ -91,7 +91,7 @@ test('play-by-play and depth charts start in 2026 and keep every season (ADR-001
 
 test('team, player and game are never reconciled; every fact dataset is (ADR-0028)', () => {
   const unreconciled = datasets.filter((dataset) => !dataset.reconcile).map((dataset) => dataset.name);
-  assert.deepEqual(unreconciled, ['teams', 'players', 'schedules']);
+  assert.deepEqual(unreconciled, ['teams', 'roster_status', 'players', 'schedules']);
 });
 
 test('retryTransient retries a DownloadError up to the attempt limit, then throws it (ADR-0006)', async () => {

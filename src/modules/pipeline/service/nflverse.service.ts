@@ -56,7 +56,7 @@ export interface SourceVersion {
 
 /** Full download URL of a dataset's file for one season. */
 export function sourceUrl(def: DatasetDef, season: number): string {
-  return `${env.releaseBase}/${def.path(season)}`;
+  return def.url ?? `${env.releaseBase}/${def.path(season)}`;
 }
 
 /** True when `raw` is an https URL whose host is in the release allowlist (SSRF guard, §4.2). */

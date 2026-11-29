@@ -1,5 +1,5 @@
 /**
- * Schema check: the database built from sql/0001-0015 has the structure the decisions require
+ * Schema check: the database built from sql/0001-0017 has the structure the decisions require
  * (ADR-0022 to ADR-0029; schema principles review R1, R3, R23, R42, R44) and every column the
  * dataset registry writes exists. Gated on TEST_DATABASE_URL, like the load integration tests.
  */
@@ -14,7 +14,7 @@ const url = process.env.TEST_DATABASE_URL;
 /** Every table of the schema, including the pipeline tables and users. */
 const ALL_TABLES = ['team', 'player', 'game', 'player_week_stat', 'team_week_stat', 'roster', 'injury_report',
   'snap_count', 'depth_chart', 'play', 'source', 'player_source', 'game_source', 'stadium', 'position_group',
-  'position', 'ingest_ledger', 'job_run', 'users'];
+  'position', 'roster_status', 'ingest_ledger', 'job_run', 'users'];
 
 /** Foreign keys the decisions require, as `table.column -> parent.column` (composite keys joined by `+`). */
 const REQUIRED_FOREIGN_KEYS = [
@@ -28,7 +28,7 @@ const REQUIRED_FOREIGN_KEYS = [
   'play.passer_player_id -> player.gsis_id', 'play.kicker_player_id -> player.gsis_id', 'play.id -> player.gsis_id',
   'play.solo_tackle_1_player_id -> player.gsis_id', 'play.assist_tackle_4_player_id -> player.gsis_id',
   'play.half_sack_2_player_id -> player.gsis_id', 'play.posteam -> team.team_abbr',
-  'player_source.gsis_id -> player.gsis_id', 'player_source.source_code -> source.source_code',
+  'player.status -> roster_status.status', 'player_source.gsis_id -> player.gsis_id', 'player_source.source_code -> source.source_code',
   'game_source.game_id -> game.game_id', 'game_source.source_code -> source.source_code',
 ];
 
@@ -66,7 +66,7 @@ describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' },
     );
     const present = new Set(rows.map((row) => `${row.child}.${row.child_columns} -> ${row.parent}.${row.parent_columns}`));
     assert.deepEqual(REQUIRED_FOREIGN_KEYS.filter((key) => !present.has(key)), []);
-    assert.equal(rows.length, 85);
+    assert.equal(rows.length, 86);
     assert.deepEqual(rows.filter((row) => /_ibfk_\d+$/.test(row.name)).map((row) => row.name), []);
     // All 48 player columns of play point at player (26 single-role, 22 numbered slots: ADR-0027).
     assert.equal(rows.filter((row) => row.child === 'play' && row.parent === 'player').length, 48);

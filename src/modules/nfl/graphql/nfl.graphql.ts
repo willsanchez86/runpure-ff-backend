@@ -34,8 +34,26 @@ PlayerRef.implement({
     draftYear: fieldBuilder.exposeInt('draftYear', { nullable: true }),
     draftRound: fieldBuilder.exposeInt('draftRound', { nullable: true }),
     draftPick: fieldBuilder.exposeInt('draftPick', { nullable: true }),
-    injuryStatus: fieldBuilder.exposeString('injuryStatus', { nullable: true }),
-    practiceStatus: fieldBuilder.exposeString('practiceStatus', { nullable: true }),
+    rosterStatus: fieldBuilder.exposeString('rosterStatus', {
+      nullable: true,
+      description: 'Roster designation from players.csv, as published: RES, RSR, RSN, PUP, SUS or EXE; null otherwise.',
+    }),
+    rosterStatusDescription: fieldBuilder.exposeString('rosterStatusDescription', {
+      nullable: true,
+      description: "nflverse's roster-status dictionary description of rosterStatus.",
+    }),
+    rosterStatusDetail: fieldBuilder.exposeString('rosterStatusDetail', {
+      nullable: true,
+      description: "players.csv's own description of the player's status, e.g. \"R/Injured; DFR\".",
+    }),
+    gameStatus: fieldBuilder.exposeString('gameStatus', {
+      nullable: true,
+      description: "Game status on his team's latest weekly injury report, as published (e.g. Questionable).",
+    }),
+    practiceStatus: fieldBuilder.exposeString('practiceStatus', {
+      nullable: true,
+      description: 'Practice participation on that report, as published.',
+    }),
   }),
 });
 
