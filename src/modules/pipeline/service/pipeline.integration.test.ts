@@ -31,7 +31,7 @@ const playDef = dataset('pbp');
 /** Child tables first, so foreign keys allow the cleanup between tests. */
 const TABLES_CHILD_FIRST = ['play', 'depth_chart', 'snap_count', 'injury_report', 'roster', 'player_week_stat',
   'team_week_stat', 'game_source', 'player_source', 'game', 'stadium', 'position', 'position_group', 'player', 'team',
-  'ingest_ledger'];
+  'roster_status', 'ingest_ledger'];
 
 /** A team row for the fixture. */
 function teamRow(abbr: string, name: string): Record<string, string> {
@@ -235,6 +235,16 @@ describe('pipeline load integration', { skip: url ? false : 'set TEST_DATABASE_U
     assert.equal(stats.excluded, 1);
     assert.equal(await count('roster'), 1);
     assert.equal(await count('player', "gsis_id = '00-0077777'"), 0); // no placeholder player
+  });
+
+  test('a roster status code must be in nflverse\'s dictionary: an undefined one fails the players load', async () => {
+    await load(dataset('roster_status'), 0, [{ status: 'RES', description: 'On the reserve list' }]);
+    await load(playerDef, 0, [{ ...playerRow('00-0000003', 'Player C'), status: 'RES' }]);
+    assert.equal((await rowsOf('SELECT status FROM player WHERE gsis_id = ?', ['00-0000003']))[0]?.status, 'RES');
+    await assert.rejects(
+      () => load(playerDef, 0, [{ ...playerRow('00-0000004', 'Player D'), status: 'ZZZ' }]),
+      /foreign key constraint fails/i,
+    );
   });
 
   test('provider IDs become mapping rows; players.csv wins; shared and taken IDs are not stored (ADR-0023)', async () => {

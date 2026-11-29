@@ -4,7 +4,7 @@ import type { Pool } from 'mysql2/promise';
 import {
   findDefWeeks,
   findFreshness,
-  findLatestInjuries,
+  findCurrentInjuries,
   findSeasonGames,
   findSeasonPlayers,
   findStatPage,
@@ -36,7 +36,15 @@ export interface ContractPlayer {
   draftYear: number | null;
   draftRound: number | null;
   draftPick: number | null;
-  injuryStatus: string | null;
+  /** Roster designation code from players.csv, when it is one of SHOWN_ROSTER_STATUSES. */
+  rosterStatus: string | null;
+  /** nflverse's dictionary description of that code. */
+  rosterStatusDescription: string | null;
+  /** players.csv's own description of the player's status, e.g. "R/Injured; DFR". */
+  rosterStatusDetail: string | null;
+  /** Game status on his team's latest weekly injury report, as published. */
+  gameStatus: string | null;
+  /** Practice participation on that report, as published. */
   practiceStatus: string | null;
 }
 
@@ -125,14 +133,22 @@ export function mapPosition(group: string | null, position: string | null): Cont
   return null;
 }
 
-/** Report status -> the UI's Q/O codes; roster RES -> IR (mapping doc). */
-export function mapInjuryStatus(reportStatus: string | null, rosterStatus: string | null): string | null {
-  if (rosterStatus === 'RES') return 'IR';
-  if (reportStatus == null) return null;
-  const normalized = reportStatus.toLowerCase();
-  if (normalized.startsWith('quest')) return 'Q';
-  if (normalized.startsWith('out') || normalized.startsWith('doubt')) return 'O';
-  return null;
+/**
+ * The roster designations the app shows as a status (owner, 2026-11-29). Codes are players.csv's
+ * own `status` values; their meanings come from nflverse's roster-status dictionary.
+ */
+export const SHOWN_ROSTER_STATUSES: readonly string[] = ['RES', 'RSR', 'RSN', 'PUP', 'SUS', 'EXE'];
+
+/** A player's roster designation fields: set only for a shown code, with the sources' own text. */
+export function rosterDesignation(
+  status: string | null,
+  dictionaryDescription: string | null,
+  playerDescription: string | null,
+): Pick<ContractPlayer, 'rosterStatus' | 'rosterStatusDescription' | 'rosterStatusDetail'> {
+  if (status == null || !SHOWN_ROSTER_STATUSES.includes(status)) {
+    return { rosterStatus: null, rosterStatusDescription: null, rosterStatusDetail: null };
+  }
+  return { rosterStatus: status, rosterStatusDescription: dictionaryDescription, rosterStatusDetail: playerDescription };
 }
 
 /** game_type -> phase (nflverse carries no preseason rows). */
@@ -176,7 +192,8 @@ function cityOf(teamName: string | null, nickname: string | null): string {
 export async function seasonPlayers(pool: Pool, season: number): Promise<ContractPlayer[]> {
   const [playerRows, injuryRows, teamRows] = await Promise.all([
     findSeasonPlayers(pool, season),
-    findLatestInjuries(pool, season),
+    // the current status, whichever season is being viewed (owner, 2026-11-29)
+    findCurrentInjuries(pool),
     findTeams(pool),
   ]);
   const injuryById = new Map(injuryRows.map((row) => [row.gsis_id, row]));
@@ -201,7 +218,8 @@ export async function seasonPlayers(pool: Pool, season: number): Promise<Contrac
       draftYear: row.draft_year,
       draftRound: row.draft_round,
       draftPick: row.draft_pick,
-      injuryStatus: mapInjuryStatus(injury?.report_status ?? null, row.status),
+      ...rosterDesignation(row.status, row.status_description, row.ngs_status_short_description),
+      gameStatus: injury?.report_status ?? null,
       practiceStatus: injury?.practice_status ?? null,
     });
   }
@@ -222,7 +240,10 @@ export async function seasonPlayers(pool: Pool, season: number): Promise<Contrac
       draftYear: null,
       draftRound: null,
       draftPick: null,
-      injuryStatus: null,
+      rosterStatus: null,
+      rosterStatusDescription: null,
+      rosterStatusDetail: null,
+      gameStatus: null,
       practiceStatus: null,
     });
   }

@@ -24,6 +24,10 @@ export interface PlayerRow extends RowDataPacket {
   draft_round: number | null;
   draft_pick: number | null;
   status: string | null;
+  /** players.csv's own description of the status, e.g. "R/Susp < 1Yr". */
+  ngs_status_short_description: string | null;
+  /** nflverse's dictionary description of the status code. */
+  status_description: string | null;
 }
 
 /** Fantasy-relevant players for a season: has a stat row, or active roster. */
@@ -32,8 +36,10 @@ export async function findSeasonPlayers(pool: Pool, season: number): Promise<Pla
     `SELECT p.gsis_id, p.display_name, p.position_group, p.position, p.latest_team,
             p.jersey_number, TIMESTAMPDIFF(YEAR, p.birth_date, CURDATE()) AS age,
             p.height, p.weight, p.college_name, p.rookie_season, p.years_of_experience,
-            p.draft_year, p.draft_round, p.draft_pick, p.status
+            p.draft_year, p.draft_round, p.draft_pick, p.status,
+            p.ngs_status_short_description, rs.description AS status_description
        FROM player p
+       LEFT JOIN roster_status rs ON rs.status = p.status
       WHERE (p.position_group IN (?) OR (p.position_group = 'SPEC' AND p.position = 'K'))
         AND (EXISTS (SELECT 1 FROM player_week_stat s
                       WHERE s.player_id = p.gsis_id AND s.season = ?)
@@ -44,23 +50,28 @@ export async function findSeasonPlayers(pool: Pool, season: number): Promise<Pla
   return rows;
 }
 
-/** The latest injury report per player for a season. */
+/** A player's current injury report row. */
 export interface InjuryRow extends RowDataPacket {
   gsis_id: string;
   report_status: string | null;
   practice_status: string | null;
 }
 
-/** Latest-week injury report rows for a season, one per player. */
-export async function findLatestInjuries(pool: Pool, season: number): Promise<InjuryRow[]> {
+/**
+ * Every player's current injury status: his row in his team's most recent weekly report of the
+ * newest season on file. A player missing from that report has no status (he is off the report),
+ * however he was listed earlier. Taking each team's own latest week keeps a team on its bye week
+ * on its previous report. The season being viewed does not matter (owner, 2026-11-29).
+ */
+export async function findCurrentInjuries(pool: Pool): Promise<InjuryRow[]> {
   const [rows] = await pool.query<InjuryRow[]>(
     `SELECT i.gsis_id, i.report_status, i.practice_status
        FROM injury_report i
-       JOIN (SELECT gsis_id, MAX(week) AS max_week
-               FROM injury_report WHERE season = ? GROUP BY gsis_id) latest
-         ON latest.gsis_id = i.gsis_id AND latest.max_week = i.week
-      WHERE i.season = ?`,
-    [season, season],
+       JOIN (SELECT r.season, r.team, MAX(r.week) AS week
+               FROM injury_report r
+              WHERE r.season = (SELECT MAX(season) FROM injury_report)
+              GROUP BY r.season, r.team) latest
+         ON latest.season = i.season AND latest.team = i.team AND latest.week = i.week`,
   );
   return rows;
 }

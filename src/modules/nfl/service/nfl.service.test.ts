@@ -5,7 +5,7 @@ import {
   decodeCursor,
   encodeCursor,
   kickoffIso,
-  mapInjuryStatus,
+  rosterDesignation,
   mapPhase,
   mapPosition,
 } from './nfl.service.js';
@@ -19,13 +19,19 @@ test('mapPosition: groups map to contract positions; K lives under SPEC', () => 
   assert.equal(mapPosition('OL', 'T'), null);
 });
 
-test('mapInjuryStatus: reserve list wins; report statuses map to Q/O', () => {
-  assert.equal(mapInjuryStatus('Questionable', 'ACT'), 'Q');
-  assert.equal(mapInjuryStatus('Out', 'ACT'), 'O');
-  assert.equal(mapInjuryStatus('Doubtful', 'ACT'), 'O');
-  assert.equal(mapInjuryStatus(null, 'RES'), 'IR');
-  assert.equal(mapInjuryStatus('Questionable', 'RES'), 'IR');
-  assert.equal(mapInjuryStatus(null, 'ACT'), null);
+test('rosterDesignation: only the six owner-chosen codes show, with the sources\' own text', () => {
+  // Puka Nacua in players.csv on 2026-11-29
+  assert.deepEqual(rosterDesignation('SUS', 'Player is suspended from the NFL', 'R/Susp < 1Yr'), {
+    rosterStatus: 'SUS',
+    rosterStatusDescription: 'Player is suspended from the NFL',
+    rosterStatusDetail: 'R/Susp < 1Yr',
+  });
+  for (const code of ['RES', 'RSR', 'RSN', 'PUP', 'EXE']) {
+    assert.equal(rosterDesignation(code, 'x', 'y').rosterStatus, code);
+  }
+  for (const code of ['ACT', 'DEV', 'CUT', 'INA', null]) {
+    assert.deepEqual(rosterDesignation(code, 'x', 'y'), { rosterStatus: null, rosterStatusDescription: null, rosterStatusDetail: null });
+  }
 });
 
 test('mapPhase: REG stays REG; every playoff type is POST', () => {

@@ -16,7 +16,8 @@
 | age | computed in SQL from `birth_date` |
 | rookieYear / yearsExp | `rookie_season` / `years_of_experience` |
 | draftYear / draftRound / draftPick | `draft_year` / `draft_round` / `draft_pick` |
-| injuryStatus | latest `injury_report.report_status` for the season (Out→`O`, Questionable→`Q`, Doubtful→`O`) · `player.status = 'RES'` → `IR` |
+| rosterStatus · rosterStatusDescription · rosterStatusDetail | `player.status` as published, set only for `RES`, `RSR`, `RSN`, `PUP`, `SUS`, `EXE` (owner, 2026-11-29) · `roster_status.description` (nflverse's dictionary) · `player.ngs_status_short_description`. Current whatever season is requested |
+| gameStatus | `injury_report.report_status` as published, from the player's row in his team's latest report week of the newest season on file; none if he isn't on that report |
 | practiceStatus | same report's `practice_status` |
 
 **Population:** players with ≥1 `player_week_stat` row that season, or on an active roster at a mapped position — plus **32 synthesized DEF rows** (`id = DEF-<abbr>`, name = team name) so team defenses appear as list rows, as the frontend renders them.
