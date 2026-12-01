@@ -50,6 +50,10 @@ export const env = {
   /** Quarterly reconciliation (ADR-0028): 07:30 on January 1, April 1, July 1 and October 1, after the 06:00 run. */
   reconcileCron: process.env.RECONCILE_CRON ?? '30 7 1 1,4,7,10 *',
 
+  /** Sleeper live calls (owner decision D-018; planning spec ff-platform-integration-spec §4). Off unless
+   * SLEEPER_LIVE_ENABLED=true, which the owner sets only after recording Sleeper's permission. */
+  sleeperLiveEnabled: process.env.SLEEPER_LIVE_ENABLED === 'true',
+
   currentSeasonOverride: process.env.CURRENT_SEASON ? num('CURRENT_SEASON', 0) : undefined,
   historyStartSeason: num('HISTORY_START_SEASON', 2022),
   loadBatchSize: num('LOAD_BATCH_SIZE', 1000),
