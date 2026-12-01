@@ -54,6 +54,10 @@ PlayerRef.implement({
       nullable: true,
       description: 'Practice participation on that report, as published.',
     }),
+    headshotUrl: fieldBuilder.exposeString('headshotUrl', {
+      nullable: true,
+      description: "The player's nflverse headshot URL (players.csv), https only; null when absent and for team defenses.",
+    }),
   }),
 });
 

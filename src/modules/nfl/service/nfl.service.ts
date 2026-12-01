@@ -46,6 +46,8 @@ export interface ContractPlayer {
   gameStatus: string | null;
   /** Practice participation on that report, as published. */
   practiceStatus: string | null;
+  /** The player's nflverse headshot URL when it is an https URL; null otherwise and for DEF rows (F04). */
+  headshotUrl: string | null;
 }
 
 /** A contract Team (reference + venue/coach/bye derived from games). */
@@ -151,6 +153,16 @@ export function rosterDesignation(
   return { rosterStatus: status, rosterStatusDescription: dictionaryDescription, rosterStatusDetail: playerDescription };
 }
 
+/** A stored URL served only when it parses as https; anything else (empty, http, malformed) is null (F04). */
+export function httpsUrlOrNull(value: string | null): string | null {
+  if (value == null || value.trim() === '') return null;
+  try {
+    return new URL(value).protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** game_type -> phase (nflverse carries no preseason rows). */
 export function mapPhase(gameType: string | null): 'REG' | 'POST' {
   return gameType === 'REG' ? 'REG' : 'POST';
@@ -221,6 +233,7 @@ export async function seasonPlayers(pool: Pool, season: number): Promise<Contrac
       ...rosterDesignation(row.status, row.status_description, row.ngs_status_short_description),
       gameStatus: injury?.report_status ?? null,
       practiceStatus: injury?.practice_status ?? null,
+      headshotUrl: httpsUrlOrNull(row.headshot),
     });
   }
   // team defenses render as list rows (prototype behavior; mapping doc)
@@ -245,6 +258,7 @@ export async function seasonPlayers(pool: Pool, season: number): Promise<Contrac
       rosterStatusDetail: null,
       gameStatus: null,
       practiceStatus: null,
+      headshotUrl: null,
     });
   }
   return players;

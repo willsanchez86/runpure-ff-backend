@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   decodeCursor,
   encodeCursor,
+  httpsUrlOrNull,
   kickoffIso,
   rosterDesignation,
   mapPhase,
@@ -54,4 +55,15 @@ test('cursor round-trips, including player ids containing dashes', () => {
   // null and malformed cursors both safely restart from the beginning
   assert.deepEqual(decodeCursor(null), { playerId: '', week: 0 });
   assert.deepEqual(decodeCursor('garbage'), { playerId: '', week: 0 });
+});
+
+test('httpsUrlOrNull: only https URLs are served as headshots (F04)', () => {
+  const url = 'https://static.www.nfl.com/image/private/f_auto,q_auto/league/abc123';
+  assert.equal(httpsUrlOrNull(url), url);
+  assert.equal(httpsUrlOrNull(null), null);
+  assert.equal(httpsUrlOrNull(''), null);
+  assert.equal(httpsUrlOrNull('   '), null);
+  assert.equal(httpsUrlOrNull('http://static.www.nfl.com/a.png'), null);
+  assert.equal(httpsUrlOrNull('javascript:alert(1)'), null);
+  assert.equal(httpsUrlOrNull('not a url'), null);
 });

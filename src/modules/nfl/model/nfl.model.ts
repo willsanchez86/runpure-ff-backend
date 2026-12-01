@@ -28,6 +28,8 @@ export interface PlayerRow extends RowDataPacket {
   ngs_status_short_description: string | null;
   /** nflverse's dictionary description of the status code. */
   status_description: string | null;
+  /** players.csv headshot URL, as published (F04). */
+  headshot: string | null;
 }
 
 /** Fantasy-relevant players for a season: has a stat row, or active roster. */
@@ -37,7 +39,8 @@ export async function findSeasonPlayers(pool: Pool, season: number): Promise<Pla
             p.jersey_number, TIMESTAMPDIFF(YEAR, p.birth_date, CURDATE()) AS age,
             p.height, p.weight, p.college_name, p.rookie_season, p.years_of_experience,
             p.draft_year, p.draft_round, p.draft_pick, p.status,
-            p.ngs_status_short_description, rs.description AS status_description
+            p.ngs_status_short_description, rs.description AS status_description,
+            p.headshot
        FROM player p
        LEFT JOIN roster_status rs ON rs.status = p.status
       WHERE (p.position_group IN (?) OR (p.position_group = 'SPEC' AND p.position = 'K'))

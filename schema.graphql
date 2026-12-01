@@ -451,6 +451,11 @@ type Player {
   Game status on his team's latest weekly injury report, as published (e.g. Questionable).
   """
   gameStatus: String
+
+  """
+  The player's nflverse headshot URL (players.csv), https only; null when absent and for team defenses.
+  """
+  headshotUrl: String
   heightIn: Int
   id: ID!
   jerseyNumber: Int
