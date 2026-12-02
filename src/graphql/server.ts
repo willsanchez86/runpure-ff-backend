@@ -1,4 +1,4 @@
-/** GraphQL Yoga server with trusted documents, operation logging (ADR-0017 items 5, 7, 9) and the account gate (ADR-0040 item 6). */
+/** GraphQL Yoga server with trusted documents and operation logging (ADR-0017 items 5, 7, 9). */
 import type { Request, Response } from 'express';
 import { createYoga, type Plugin } from 'graphql-yoga';
 import { usePersistedOperations } from '@graphql-yoga/plugin-persisted-operations';

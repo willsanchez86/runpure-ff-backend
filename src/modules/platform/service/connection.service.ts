@@ -3,7 +3,8 @@
  * carries the generation guard. Linking a username proves nothing about who owns it (PI-R02). */
 import type { Pool } from 'mysql2/promise';
 import { logEvent } from '../../../lib/log.js';
-import { LOCAL_DEV_USER, type AppUser } from '../../account/model/user.model.js';
+import { LOCAL_DEV_USER } from '../../../middleware/auth.js';
+import type { AppUser } from '../../account/model/user.model.js';
 import { SleeperError, sleeperRequests, type SleeperClient } from '../sleeper/client.js';
 import { parseUser } from '../sleeper/validate.js';
 import { inTransaction } from '../model/db.js';

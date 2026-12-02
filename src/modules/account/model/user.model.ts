@@ -1,4 +1,4 @@
-/** The account types, and queries on users and user_logins (ADR-0040 to ADR-0043; accounts spec §4.3, §4.4). */
+/** Queries on users and user_logins (ADR-0040 to ADR-0043). */
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 
 /** An app account. `id` is the Firebase uid (ADR-0042). */
@@ -6,19 +6,6 @@ export interface AppUser {
   id: string;
   isOperator: boolean;
 }
-
-/** Who the verified token says is calling. */
-export interface Identity {
-  uid: string;
-  /** When the person signed in, in seconds since 1970 (the token's auth_time). */
-  authTime: number;
-}
-
-/** The stand-in user of AUTH_MODE=disabled (local development only). It has no users row. */
-export const LOCAL_DEV_USER: AppUser = { id: 'local-dev', isOperator: true };
-
-/** MySQL's duplicate-key error. */
-const DUPLICATE_KEY = 1062;
 
 interface UserRow extends RowDataPacket {
   user_id: string;
@@ -43,7 +30,6 @@ export async function insertLogin(connection: PoolConnection, userId: string, si
     await connection.query('INSERT INTO user_logins (user_id, signed_in_at) VALUES (?, ?)', [userId, signedInAt]);
   } catch (error) {
     const { errno, message } = error as { errno?: number; message?: string };
-    const alreadyRecorded = errno === DUPLICATE_KEY && message?.includes('uq_user_logins_sign_in');
-    if (!alreadyRecorded) throw error;
+    if (errno !== 1062 || !message?.includes('uq_user_logins_sign_in')) throw error;
   }
 }

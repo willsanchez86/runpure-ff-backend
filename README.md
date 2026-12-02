@@ -65,10 +65,8 @@ is set, and never touch your development data:
   by GraphQL Yoga. `npm run schema` prints the contract to `schema.graphql`; commit it with
   the change that produced it (ADR-0016).
 - **Auth:** every request needs a valid Firebase ID token (`Authorization: Bearer <token>`);
-  otherwise 401 (ADR-0015). Any verified sign-in can call `signIn`, which creates the account on
-  the first one and records the login (ADR-0040, ADR-0041). Everything else needs an account in
-  the `users` table; otherwise 403 with the code `ACCOUNT_REQUIRED`. If the server can't check a
-  token (key file, project ID or Google's keys), it answers 500, not 401.
+  otherwise 401 (ADR-0015). Any verified sign-in can call `signIn`; everything else needs an
+  account in the `users` table, or gets 403 `ACCOUNT_REQUIRED`.
 - **CORS and rate limiting:** CORS allows only `FRONTEND_ORIGIN`, and requests are
   rate-limited per client IP.
 - **Trusted documents only:** only documents in `persisted/` run. `GRAPHQL_ALLOW_ARBITRARY=true`
@@ -84,13 +82,13 @@ src/
   app.ts                     Express app wiring
   server.ts                  Process entry: HTTP server + scheduler + shutdown
   config/env.ts              Environment variables
-  db/                        MySQL pool (UTC), transaction helper
+  db/pool.ts                 MySQL pool (UTC)
   middleware/                request log, Firebase token check, error handler
   routes/index.ts            mounts /health and the GraphQL endpoint
-  graphql/                   Pothos builder, schema, Yoga server, persisted store, account gate
+  graphql/                   Pothos builder, schema, Yoga server, persisted store
   modules/
     health/                  controller, routes
-    account/                 users and user_logins model; sign-in service; `me` and `signIn`
+    account/                 users model; `me` field
     pipeline/
       model/                 ingest_ledger and job_run queries
       service/

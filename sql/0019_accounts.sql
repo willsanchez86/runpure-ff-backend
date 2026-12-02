@@ -1,28 +1,3 @@
--- Accounts and sign-in (planning spec specs/ff-accounts-and-sign-in-spec.md v1.0 §3, approved by the owner
--- 2026-12-02). ADR-0041 (user_logins), ADR-0042 (the Firebase uid is the account ID), ADR-0043 (table names).
--- Apply by hand (ADR-0011), once, in a UTC session, after sql/0001-0018.
---
--- BEFORE RUNNING: stop the backend and take a backup. The old code can't run on the new tables; start the
--- new backend afterwards. Keeps every users, connection and league-link row. In MySQL Workbench, leave
--- "Stop Script Execution on Errors" on; don't run the mysql client with --force.
---
--- If it stops with "Check constraint 'ck_account_id_max_50_characters' is violated", a firebase_uid is longer
--- than 50 characters. Nothing has changed: correct that row, then run the whole file again.
-
-SET time_zone = '+00:00';
--- MySQL 8.4's default modes, whatever the session started with: a value that doesn't fit is an error, never cut.
-SET SESSION sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-
--- 0. Stop before any change if an account ID is too long. MySQL has no IF outside procedures, so the check is
--- an insert into a temporary table that only this session sees.
-DROP TEMPORARY TABLE IF EXISTS account_id_check;
-CREATE TEMPORARY TABLE account_id_check (
-  firebase_uid VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-  CONSTRAINT ck_account_id_max_50_characters CHECK (CHAR_LENGTH(firebase_uid) <= 50)
-);
-INSERT INTO account_id_check (firebase_uid) SELECT firebase_uid FROM users;
-DROP TEMPORARY TABLE account_id_check;
-
 -- 1. user_platforms.user_id becomes the Firebase uid (rows kept).
 ALTER TABLE platform_connection
   ADD COLUMN firebase_user_id VARCHAR(50) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER user_id;

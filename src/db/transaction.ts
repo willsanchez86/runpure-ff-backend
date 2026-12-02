@@ -1,9 +1,8 @@
-/** Runs work in one transaction, with one retry (schema principles R30; planning specs
- * ff-platform-integration-spec §2.3 and ff-accounts-and-sign-in-spec §4.3). */
+/** Runs work in one transaction, with one retry (R30). */
 import type { Pool, PoolConnection } from 'mysql2/promise';
 import { logEvent } from '../lib/log.js';
 
-/** MySQL errors two concurrent writers can cause: deadlock (1213) and duplicate key (1062). */
+/** MySQL errors that end a concurrent first import: deadlock (1213) and duplicate key (1062). */
 const DEADLOCK = 1213;
 const DUPLICATE_KEY = 1062;
 
@@ -12,7 +11,7 @@ function hasErrno(error: unknown, errno: number): boolean {
   return typeof error === 'object' && error !== null && (error as { errno?: number }).errno === errno;
 }
 
-/** True when a duplicate-key error names one of the given natural keys (platform spec §2.3 step 4). */
+/** True when a duplicate-key error names one of the given natural keys (spec §2.3 step 4). */
 function isNaturalKeyRace(error: unknown, naturalKeys: readonly string[]): boolean {
   if (hasErrno(error, DEADLOCK)) return true;
   if (!hasErrno(error, DUPLICATE_KEY)) return false;
@@ -22,8 +21,8 @@ function isNaturalKeyRace(error: unknown, naturalKeys: readonly string[]): boole
 
 /**
  * Runs `work` in one transaction (R30). A deadlock, or a duplicate on one of `naturalKeys`, rolls the whole
- * transaction back and runs it once more from the start (platform spec §2.3 step 4); any other error, or a
- * second failure, rolls back and is rethrown. `retryEvent` names the log event of the retry.
+ * transaction back and runs it once more from the start (spec §2.3 step 4); any other error, or a second
+ * failure, rolls back and is rethrown.
  */
 export async function inTransaction<T>(
   pool: Pool,

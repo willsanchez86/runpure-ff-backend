@@ -7,7 +7,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { AddressInfo } from 'node:net';
 import { createGraphQLServer } from '../graphql/server.js';
-import '../middleware/auth.js'; // declares req.identity and req.user
+import '../middleware/auth.js'; // declares req.user
 
 function standInUser(req: Request, _res: Response, next: NextFunction): void {
   req.identity = { uid: 'spike', authTime: 0 };

@@ -29,7 +29,7 @@ and game facts into them; drops descriptor and duplicate columns; adds the forei
 `0015` works on an empty schema and on one that already holds data. On a database with data, stop
 the server first and take a backup: it deletes roster rows whose player is not in `player` and
 drops columns. Earlier files are left as they were first run, so a fresh rebuild is `0001` to
-`0019` in order.
+`0017` in order.
 
 `0016_roster_status.sql` adds `roster_status`, nflverse's dictionary of roster status codes, which
 the pipeline loads from nflreadr's `data-raw/dictionary_roster_status.csv`. `0017_player_status_fk.sql`
@@ -39,5 +39,5 @@ already holds players: run `0016`, deploy the backend, load the dictionary
 doesn't define then fails the players load until nflverse adds it.
 
 `0018_platform_connections.sql` adds the platform tables. `0019_accounts.sql` makes the Firebase uid the
-account ID, renames two platform tables and adds `user_logins` (ADR-0041 to ADR-0043). The old code
-can't run on the new tables: stop the backend, take a backup, run `0019`, then start the new backend.
+account ID, renames two platform tables and adds `user_logins` (ADR-0041 to ADR-0043). The old code can't
+run on the new tables: stop the backend, take a backup, run `0019`, then start the new backend.

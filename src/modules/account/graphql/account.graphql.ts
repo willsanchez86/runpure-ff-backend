@@ -1,8 +1,9 @@
-/** `me` and `signIn` (ADR-0015, ADR-0040; accounts spec §4.1). */
+/** `me` and `signIn` (ADR-0015, ADR-0040). */
 import { builder } from '../../../graphql/builder.js';
 import { viewer } from '../../../graphql/viewer.js';
 import { getPool } from '../../../db/pool.js';
-import { LOCAL_DEV_USER, type AppUser } from '../model/user.model.js';
+import { LOCAL_DEV_USER } from '../../../middleware/auth.js';
+import type { AppUser } from '../model/user.model.js';
 import { signIn } from '../service/sign-in.service.js';
 
 const User = builder.objectRef<AppUser>('User').implement({

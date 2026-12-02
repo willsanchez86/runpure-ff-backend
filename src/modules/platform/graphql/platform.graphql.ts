@@ -1,6 +1,6 @@
 /** Platform GraphQL contract (planning spec ff-platform-integration-spec §6, approved 2026-12-01; ADR-0016,
  * ADR-0017). Additive: new types, three queries and the backend's first Mutation type. Authorization in the
- * services: the account comes only from viewer(ctx); another account's league or connection reads as not
+ * services: the account comes only from ctx.user; another account's league or connection reads as not
  * found. Read-side failures are values (ResourceFreshness), never errors. Loads are memoized per request,
  * so nothing cached crosses requests or accounts. */
 import { GraphQLError } from 'graphql';

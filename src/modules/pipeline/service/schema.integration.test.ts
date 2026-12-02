@@ -1,7 +1,7 @@
 /**
- * Schema check: the database built from sql/0001-0019 has the structure the decisions require
+ * Schema check: the database built from sql/0001-0018 has the structure the decisions require
  * (ADR-0022 to ADR-0029, ADR-0031, ADR-0038; schema principles review R1, R3, R9, R23, R40, R42, R44, R46;
- * platform integration spec §2 and §10 task 3; accounts spec §3) and every column the
+ * platform integration spec §2 and §10 task 3) and every column the
  * dataset registry writes exists. Gated on TEST_DATABASE_URL, like the load integration tests.
  */
 import test, { after, before, describe } from 'node:test';
@@ -12,7 +12,7 @@ import { getPool, closePool } from '../../../db/pool.js';
 
 const url = process.env.TEST_DATABASE_URL;
 
-/** The 21 platform tables of migration 0018 (platform integration spec §2.2), two renamed by 0019 (ADR-0043). */
+/** The 21 platform tables of migration 0018 (platform integration spec §2.2). */
 const PLATFORM_TABLES = ['team_source', 'platform_user', 'user_platforms', 'platform_nfl_state', 'fantasy_league',
   'user_leagues', 'fantasy_league_scoring_rule', 'fantasy_league_position', 'fantasy_league_member', 'fantasy_team',
   'fantasy_team_co_owner', 'fantasy_roster_slot', 'fantasy_matchup_team', 'fantasy_matchup_slot', 'fantasy_transaction',

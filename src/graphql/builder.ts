@@ -1,7 +1,8 @@
 /** Pothos schema builder and the per-request context (ADR-0017 items 1, 8, 11). */
 import SchemaBuilder from '@pothos/core';
 import ScopeAuthPlugin from '@pothos/plugin-scope-auth';
-import type { AppUser, Identity } from '../modules/account/model/user.model.js';
+import type { Identity } from '../middleware/auth.js';
+import type { AppUser } from '../modules/account/model/user.model.js';
 
 /** Context passed to every resolver. */
 export interface GraphQLContext {

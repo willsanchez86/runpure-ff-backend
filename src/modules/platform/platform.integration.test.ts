@@ -1,7 +1,7 @@
 /**
  * Platform integration tests against an isolated MySQL schema (planning spec ff-platform-integration-spec
  * §10 tasks 6–8; PI-T01–PI-T10 on fixtures). Sleeper is a fixture transport: no network. Gated on
- * TEST_DATABASE_URL (sql/0001-0019 applied); uses namespaced rows (teams ZYA/ZYB, ids zy_*) and removes
+ * TEST_DATABASE_URL (sql/0001-0018 applied); uses namespaced rows (teams ZYA/ZYB, ids zy_*) and removes
  * them afterwards. Covers the field mapping, idempotency, obsolete-row removal, absent-is-not-empty,
  * final-week corrections, discovery reconciliation, a concurrent first import, the generation guard and
  * GraphQL isolation between two accounts.

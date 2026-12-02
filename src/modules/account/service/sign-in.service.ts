@@ -1,14 +1,12 @@
-/** Records a sign-in, creating the account on the first one (ADR-0040, ADR-0041; accounts spec §4.3). */
+/** Records a sign-in, creating the account on the first one (ADR-0040, ADR-0041). */
 import { GraphQLError } from 'graphql';
 import type { Pool } from 'mysql2/promise';
 import { inTransaction } from '../../../db/transaction.js';
 import { logEvent } from '../../../lib/log.js';
-import { findUser, insertLogin, insertUserIfMissing, type AppUser, type Identity } from '../model/user.model.js';
+import type { Identity } from '../../../middleware/auth.js';
+import { findUser, insertLogin, insertUserIfMissing, type AppUser } from '../model/user.model.js';
 
-/**
- * Saves the account row (if missing) and the login row: both or neither. Safe to call twice for the same
- * sign-in. Throws SIGN_IN_FAILED (HTTP 500) when saving fails.
- */
+/** Both rows or neither. Safe to call twice for the same sign-in. */
 export async function signIn(pool: Pool, identity: Identity): Promise<AppUser> {
   try {
     return await inTransaction(pool, async (connection) => {
