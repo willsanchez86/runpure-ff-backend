@@ -1,10 +1,12 @@
 /** Sleeper client policy (ADR-0033; planning spec ff-platform-integration-spec §4) against a fixture
  * transport and a virtual clock: no network is used. */
 import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
 import { test } from 'node:test';
 import {
   SleeperClient,
   SleeperError,
+  fetchTransport,
   retryAfterMs,
   sleeperRequests,
   type Transport,
@@ -175,4 +177,43 @@ test('retryAfterMs reads seconds and HTTP dates', () => {
   assert.equal(retryAfterMs(null, 0), null);
   assert.equal(retryAfterMs(new Date(5000).toUTCString(), 0), 5000);
   assert.equal(retryAfterMs('soon', 0), null);
+});
+
+test('a non-200 body is released, never read (security review, 2026-12-01)', async () => {
+  let discarded = 0;
+  const response = { ...reply(404), discard: () => { discarded += 1; return Promise.resolve(); } };
+  const run = harness([() => Promise.resolve(response)]);
+  await rejectsWith(run.client.get(sleeperRequests.league('9')), 'NOT_FOUND');
+  assert.equal(discarded, 1);
+});
+
+/** A local HTTP server for the real fetch transport (127.0.0.1 only). */
+async function localServer(handler: Parameters<typeof createServer>[1]): Promise<{ server: Server; url: string }> {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('no port');
+  return { server, url: `http://127.0.0.1:${String(address.port)}` };
+}
+
+test('fetch transport: a body over the cap is refused while streaming; a redirect is not followed', async () => {
+  const { server, url } = await localServer((request, response) => {
+    if (request.url === '/big') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end('x'.repeat(2048));
+      return;
+    }
+    response.writeHead(302, { location: 'http://127.0.0.1:1/elsewhere' });
+    response.end();
+  });
+  try {
+    const signal = new AbortController().signal;
+    const big = await fetchTransport(`${url}/big`, { signal, headers: {} });
+    await assert.rejects(big.text(1024), (error: unknown) => error instanceof SleeperError && error.code === 'MALFORMED_RESPONSE');
+    const redirect = await fetchTransport(`${url}/moved`, { signal, headers: {} });
+    assert.equal(redirect.status, 302, 'returned as a status, which the client maps to REJECTED');
+    await redirect.discard?.();
+  } finally {
+    server.close();
+  }
 });

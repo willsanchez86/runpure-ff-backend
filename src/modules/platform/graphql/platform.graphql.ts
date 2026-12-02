@@ -74,7 +74,9 @@ function weekArg(value: number | null | undefined): number | undefined {
 /** A service failure → GraphQLError with extensions.code (spec §6.6). */
 function toGraphQLError(error: unknown): GraphQLError {
   if (error instanceof PlatformMutationError) {
-    return new GraphQLError(error.message, { extensions: { code: error.code, ...(error.platformCode ? { platformCode: error.platformCode } : {}) } });
+    return new GraphQLError(error.message, {
+      extensions: { code: error.code, ...(error.platformCode ? { platformCode: error.platformCode } : {}), ...(error.retryAt ? { retryAt: error.retryAt.toISOString() } : {}) },
+    });
   }
   throw error;
 }
@@ -466,9 +468,12 @@ const LeagueTransactionsResultRef = builder.objectRef<Awaited<ReturnType<typeof 
 
 // ---------------------------------------------------------------- league
 
-/** The week argument, or the current week. */
-async function resolveWeek(value: number | null | undefined): Promise<number> {
-  return weekArg(value) ?? (await platformServices().refresh.currentWeek());
+/** The week argument, or the current week, resolved once per request; only an ACTIVE viewer may cause a platform call (spec §5.6). */
+async function resolveWeek(value: number | null | undefined, view: LeagueView, ctx: GraphQLContext): Promise<number> {
+  const week = weekArg(value);
+  if (week !== undefined) return week;
+  const call = view.access === 'ACTIVE';
+  return memo(ctx, `currentWeek:${String(call)}`, () => platformServices().refresh.currentWeek({ call }));
 }
 
 const FantasyLeagueRef = builder.objectRef<LeagueView>('FantasyLeague').implement({
@@ -495,7 +500,7 @@ const FantasyLeagueRef = builder.objectRef<LeagueView>('FantasyLeague').implemen
       type: LeagueMatchupsResultRef,
       args: { week: field.arg.int({ required: false, description: 'Default: the current week.' }) },
       resolve: async (view, args, ctx) => {
-        const week = await resolveWeek(args.week);
+        const week = await resolveWeek(args.week, view, ctx);
         return memo(ctx, `matchups:${String(view.league.id)}:${String(week)}`, () => matchupsResult(deps(), view, week));
       },
     }),
@@ -503,7 +508,7 @@ const FantasyLeagueRef = builder.objectRef<LeagueView>('FantasyLeague').implemen
       type: LeagueTransactionsResultRef,
       args: { week: field.arg.int({ required: false, description: 'Default: the current week.' }) },
       resolve: async (view, args, ctx) => {
-        const week = await resolveWeek(args.week);
+        const week = await resolveWeek(args.week, view, ctx);
         return memo(ctx, `transactions:${String(view.league.id)}:${String(week)}`, () => transactionsResult(deps(), view, week));
       },
     }),
@@ -542,14 +547,18 @@ const FantasyLeaguesResultRef = builder.objectRef<LeaguesResult>('FantasyLeagues
   }),
 });
 
-/** The viewer's connections, each discovered (when active and stale) and described. */
-async function viewerConnections(ctx: GraphQLContext, season: number): Promise<ConnectionView[]> {
+/**
+ * The viewer's connections, described. Active connections are discovered (when stale) only for the current
+ * season: past seasons are never imported (spec §0.2), so another season reads stored links only and never
+ * overwrites the current season's discovery state (security review, 2026-12-01).
+ */
+async function viewerConnections(ctx: GraphQLContext, season: number, currentSeasonValue: number): Promise<ConnectionView[]> {
   const services = deps();
   const connections = await findConnectionsForUser(services.pool, ctx.user.id);
-  const refreshed: ConnectionRecord[] = [];
-  for (const connection of connections) {
-    if (connection.status === 'active') await services.refresh.discover(connection, season);
-    refreshed.push(connection);
+  if (season === currentSeasonValue) {
+    for (const connection of connections) {
+      if (connection.status === 'active') await services.refresh.discover(connection, season);
+    }
   }
   const current = await findConnectionsForUser(services.pool, ctx.user.id);
   return Promise.all(current.map((connection) => viewConnection(services, connection, season)));
@@ -568,8 +577,9 @@ builder.queryFields((field) => ({
     description: "The viewer's platform connections, active and inactive.",
     resolve: async (_root, _args, ctx) => {
       const services = deps();
-      const season = await currentSeason(services.refresh);
       const connections = await findConnectionsForUser(services.pool, ctx.user.id);
+      // only a viewer with an active connection may cause a platform call (spec §5.6)
+      const season = await currentSeason(services.refresh, { call: connections.some((connection) => connection.status === 'active') });
       return Promise.all(connections.map((connection) => viewConnection(services, connection, season)));
     },
   }),
@@ -578,8 +588,11 @@ builder.queryFields((field) => ({
     args: { season: field.arg.int({ required: false, description: 'Default: the current season.' }) },
     resolve: async (_root, args, ctx): Promise<LeaguesResult> => {
       const services = deps();
-      const season = seasonArg(args.season) ?? (await currentSeason(services.refresh));
-      const discovery = await viewerConnections(ctx, season);
+      const requested = seasonArg(args.season);
+      const hasActive = (await findConnectionsForUser(services.pool, ctx.user.id)).some((connection) => connection.status === 'active');
+      const thisSeason = await currentSeason(services.refresh, { call: hasActive });
+      const season = requested ?? thisSeason;
+      const discovery = await viewerConnections(ctx, season, thisSeason);
       const links = await readLinksForUser(services.pool, ctx.user.id, { season });
       const usable = links.length > 0 || discovery.some((view) => view.discovery.lastSuccessAt !== null);
       const leagueIds = [...new Set(links.map((link) => link.leagueId))];
@@ -589,7 +602,8 @@ builder.queryFields((field) => ({
         const active = mine.some((link) => link.connectionActive && link.leftAt === null);
         return { league, access: active ? 'ACTIVE' : 'RETAINED', viewerUserId: ctx.user.id };
       });
-      const complete = discovery.filter((view) => view.connection.status === 'active').every((view) => view.discovery.state === 'FRESH');
+      // complete only for the current season, where discovery runs; another season is never re-read
+      const complete = season === thisSeason && discovery.filter((view) => view.connection.status === 'active').every((view) => view.discovery.state === 'FRESH');
       return { season, discovery, complete, data: usable ? data : null };
     },
   }),
@@ -614,10 +628,10 @@ const RESOURCES: Record<string, LeagueResource> = {
   SETTINGS: 'settings', MEMBERS: 'members', ROSTERS: 'rosters', STANDINGS: 'standings', MATCHUPS: 'matchups', TRANSACTIONS: 'transactions',
 };
 
-/** A connection record → its view (health and discovery). */
+/** A connection record → its view (health and discovery), from stored state only. */
 async function describe(connection: ConnectionRecord): Promise<ConnectionView> {
   const services = deps();
-  return viewConnection(services, connection, await currentSeason(services.refresh));
+  return viewConnection(services, connection, await currentSeason(services.refresh, { call: false }));
 }
 
 builder.mutationFields((field) => ({
@@ -669,8 +683,10 @@ builder.mutationFields((field) => ({
       if (!view) throw notFound();
       if (view.access !== 'ACTIVE') return view;
       const week = await services.refresh.currentWeek();
-      const wanted = (args.resources ?? Object.keys(RESOURCES)).map((name) => RESOURCES[name]!).filter(Boolean);
-      for (const resource of new Set(wanted)) await services.refresh.ensureFresh(view.league.id, resource, week, { force: true });
+      const wanted = new Set((args.resources ?? Object.keys(RESOURCES)).map((name) => RESOURCES[name]!).filter(Boolean));
+      // one /rosters read refreshes both rosters and standings (spec §5.1): never read it twice
+      if (wanted.has('rosters')) wanted.delete('standings');
+      for (const resource of wanted) await services.refresh.ensureFresh(view.league.id, resource, week, { force: true });
       return view;
     },
   }),

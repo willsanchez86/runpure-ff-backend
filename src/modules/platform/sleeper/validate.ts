@@ -31,6 +31,8 @@ const SMALLINT = 65_535;
 const MEDIUMINT = 16_777_215;
 const INT = 4_294_967_295;
 const LAST_WEEK = 22;
+/** 2100-01-01T00:00:00Z in epoch milliseconds: the last time a stored DATETIME(3) is expected to hold. */
+const LAST_EPOCH_MS = 4_102_444_800_000;
 
 /** Paths of fields Appendix A doesn't list, collected for logging (never values). */
 export type UnmappedFields = Set<string>;
@@ -146,8 +148,10 @@ export interface SleeperMatchup {
   matchupId: number | null;
   points: number | null;
   customPoints: number | null;
-  starters: string[];
-  players: string[];
+  /** undefined: absent or null (not supplied, so stored slots stay; spec §2.3); "0" marks an empty slot. */
+  starters: string[] | undefined;
+  /** undefined: absent or null (not supplied). */
+  players: string[] | undefined;
   /** undefined: absent or null (not supplied); otherwise aligned with starters. */
   startersPoints: (number | null)[] | undefined;
   /** undefined: absent or null (not supplied). */
@@ -175,7 +179,7 @@ export interface SleeperTransaction {
   transactionId: string;
   type: string;
   status: string;
-  week: number | null;
+  week: number;
   createdMs: number | null;
   statusUpdatedMs: number | null;
   creator: string | null;
@@ -593,14 +597,15 @@ export function parseMatchups(body: unknown, unmapped: UnmappedFields = new Set(
   const matchups = array(body, 'matchups', MAX_ROSTERS).map((entry, index) => {
     const matchup = object(entry, `matchups[${String(index)}]`);
     collectUnmapped(matchup, MATCHUP_KEYS, 'matchup', unmapped);
-    const starters = matchup.starters == null ? [] : playerIds(matchup.starters, 'matchup.starters', MAX_STARTERS);
+    // absent or null: not supplied, never an empty lineup (spec §2.3; Appendix A §A9 "as rosters")
+    const starters = matchup.starters == null ? undefined : playerIds(matchup.starters, 'matchup.starters', MAX_STARTERS);
     const startersPoints =
       matchup.starters_points == null
         ? undefined
         : array(matchup.starters_points, 'matchup.starters_points', MAX_STARTERS).map((points, slot) =>
             optionalDecimal(points, `matchup.starters_points[${String(slot)}]`, 1000, 2),
           );
-    if (startersPoints && startersPoints.length !== starters.length) malformed('matchup.starters_points is not aligned with starters');
+    if (startersPoints && startersPoints.length !== (starters?.length ?? -1)) malformed('matchup.starters_points is not aligned with starters');
     let playersPoints: Map<string, number> | undefined;
     if (matchup.players_points != null) {
       const entries = Object.entries(object(matchup.players_points, 'matchup.players_points'));
@@ -619,7 +624,7 @@ export function parseMatchups(body: unknown, unmapped: UnmappedFields = new Set(
       points: optionalDecimal(matchup.points, 'matchup.points', 10_000, 2),
       customPoints: optionalDecimal(matchup.custom_points, 'matchup.custom_points', 10_000, 2),
       starters,
-      players: matchup.players == null ? [] : playerIds(matchup.players, 'matchup.players', MAX_PLAYERS_PER_ROSTER),
+      players: matchup.players == null ? undefined : playerIds(matchup.players, 'matchup.players', MAX_PLAYERS_PER_ROSTER),
       startersPoints,
       playersPoints,
     };
@@ -686,11 +691,13 @@ export function parseTransactions(body: unknown, unmapped: UnmappedFields = new 
       transactionId: id(transaction.transaction_id, 'transaction.transaction_id'),
       type: code(transaction.type, 'transaction.type'),
       status: code(transaction.status, 'transaction.status'),
-      week: optionalInteger(transaction.leg, 'transaction.leg', 0, LAST_WEEK),
-      createdMs: optionalInteger(transaction.created, 'transaction.created', 0, Number.MAX_SAFE_INTEGER),
-      statusUpdatedMs: optionalInteger(transaction.status_updated, 'transaction.status_updated', 0, Number.MAX_SAFE_INTEGER),
+      // Appendix A §A10: leg is an integer 0–22 (required); times fit DATETIME(3) up to 2100
+      week: integer(transaction.leg, 'transaction.leg', 0, LAST_WEEK),
+      createdMs: optionalInteger(transaction.created, 'transaction.created', 0, LAST_EPOCH_MS),
+      statusUpdatedMs: optionalInteger(transaction.status_updated, 'transaction.status_updated', 0, LAST_EPOCH_MS),
       creator: optionalId(transaction.creator, 'transaction.creator'),
-      rosterIds: rosterIdList(transaction.roster_ids, 'transaction.roster_ids'),
+      // roster_ids is a required array (Appendix A §A10); consenter_ids may be null
+      rosterIds: rosterIdList(array(transaction.roster_ids, 'transaction.roster_ids', MAX_ROSTERS), 'transaction.roster_ids'),
       consenterIds: rosterIdList(transaction.consenter_ids, 'transaction.consenter_ids'),
       adds: playerRosterMap(transaction.adds, 'transaction.adds'),
       drops: playerRosterMap(transaction.drops, 'transaction.drops'),

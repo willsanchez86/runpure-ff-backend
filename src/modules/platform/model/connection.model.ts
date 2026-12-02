@@ -125,6 +125,33 @@ export async function activateConnection(
   return { id: Number(existing.id), generation };
 }
 
+interface ActiveRow extends RowDataPacket {
+  source_user_id: string;
+}
+
+/**
+ * Locks the account's users row (serializing every connect and reconnect of that account, across requests
+ * and processes) and returns the platform user IDs of its active connections. Callers check the connection
+ * limit against this inside the same transaction (owner, 2026-12-01).
+ */
+export async function lockAccountConnections(connection: PoolConnection, userId: number, sourceCode: string): Promise<string[]> {
+  await connection.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
+  const [rows] = await connection.query<ActiveRow[]>(
+    "SELECT source_user_id FROM platform_connection WHERE user_id = ? AND source_code = ? AND status = 'active'",
+    [userId, sourceCode],
+  );
+  return rows.map((row) => row.source_user_id);
+}
+
+/** The number of the account's active connections on a platform (the pre-check before any outbound call). */
+export async function countActiveConnections(db: Pool | PoolConnection, userId: number, sourceCode: string): Promise<number> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    "SELECT COUNT(*) AS n FROM platform_connection WHERE user_id = ? AND source_code = ? AND status = 'active'",
+    [userId, sourceCode],
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
 /** Disconnects under the generation guard (spec §5.6): inactive, disconnected_at, generation + 1. Nothing deleted. */
 export async function deactivateConnection(connection: PoolConnection, connectionId: number, userId: number, generation: number, at: Date): Promise<boolean> {
   const [result] = await connection.query<ResultSetHeader>(

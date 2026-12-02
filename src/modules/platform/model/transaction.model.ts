@@ -45,8 +45,16 @@ export async function writeTransactionWeek(
     'SELECT source_transaction_id, status, source_status_updated_at FROM fantasy_transaction WHERE league_id = ? AND week = ? FOR UPDATE',
     [leagueId, week],
   );
-  const storedById = new Map(stored.map((row) => [row.source_transaction_id, row]));
   const listed = new Set(transactions.map((transaction) => transaction.sourceTransactionId));
+  // change detection by ID, whatever week a stored row carries, so a row is never "new" twice (review, 2026-12-01)
+  const [storedListed] =
+    listed.size === 0
+      ? [[] as StoredTransactionRow[]]
+      : await connection.query<StoredTransactionRow[]>(
+          'SELECT source_transaction_id, status, source_status_updated_at FROM fantasy_transaction WHERE league_id = ? AND source_transaction_id IN (?) FOR UPDATE',
+          [leagueId, [...listed]],
+        );
+  const storedById = new Map(storedListed.map((row) => [row.source_transaction_id, row]));
   summary.absent = stored.filter((row) => !listed.has(row.source_transaction_id)).length;
   if (summary.absent > 0) logEvent('platform.anomaly', { kind: 'absent_transaction', league: leagueId, week, count: summary.absent }, 'warn');
   if (transactions.length === 0) return summary;

@@ -13,8 +13,8 @@ import { graphql } from 'graphql';
 import { SleeperClient, type TransportResponse } from './sleeper/client.js';
 import { RefreshService } from './service/refresh.service.js';
 import { setPlatformServices } from './service/platform.services.js';
-import { connectSleeper, disconnectPlatform } from './service/connection.service.js';
-import { settleBackgroundImports } from './service/import.service.js';
+import { MAX_ACTIVE_CONNECTIONS, PlatformMutationError, connectSleeper, disconnectPlatform, resetConnectAttempts } from './service/connection.service.js';
+import { settleBackgroundImports, syncHistory } from './service/import.service.js';
 import { findConnectionsForUser, recordDiscovery } from './model/connection.model.js';
 import { schema } from '../../graphql/schema.js';
 import type { AppUser } from '../account/model/user.model.js';
@@ -94,13 +94,20 @@ function baseFixtures(): void {
   };
 }
 
+/** Every path requested from the fixture transport, in order (reset before each test). */
+let calls: string[] = [];
+/** Runs before a request is answered (simulates other work landing mid-call). */
+let onRequest: ((path: string) => Promise<void>) | undefined;
+
 /** A Sleeper client whose transport serves the fixtures; unknown paths are 404. */
 function fixtureClient(): SleeperClient {
   return new SleeperClient({
     liveEnabled: true,
-    transport: (target) => {
+    transport: async (target) => {
       const path = new URL(target).pathname.replace(/^\/v1/, '');
-      return Promise.resolve(path in fixtures ? reply(fixtures[path]) : reply(null, 404));
+      calls.push(path);
+      if (onRequest) await onRequest(path);
+      return path in fixtures ? reply(fixtures[path]) : reply(null, 404);
     },
     sleep: () => Promise.resolve(),
   });
@@ -156,8 +163,12 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     await pool.query("DELETE FROM platform_user_league WHERE source_user_id LIKE 'zy\\_%'");
     await pool.query("DELETE FROM platform_connection WHERE source_user_id LIKE 'zy\\_%'");
     if (leagues.length > 0) await pool.query('DELETE FROM fantasy_league WHERE id IN (?)', [leagues]);
+    await pool.query("DELETE FROM platform_user WHERE source_user_id LIKE 'zy\\_%'");
     await pool.query("DELETE FROM platform_nfl_state WHERE source_code = 'sleeper'");
     baseFixtures();
+    calls = [];
+    onRequest = undefined;
+    resetConnectAttempts();
     clock += 3_600_000;
     refresh = new RefreshService({ pool, client: fixtureClient(), now });
     setPlatformServices({ pool, client: fixtureClient(), refresh, now });
@@ -315,11 +326,14 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
   });
 
   test('two concurrent first imports of one league store it once (PI-T01, §2.3 step 4)', async () => {
-    await Promise.all([
+    const results = await Promise.all([
       connectSleeper({ pool, client: fixtureClient(), refresh: new RefreshService({ pool, client: fixtureClient(), now }), now }, accountA, 'zy_a'),
       connectSleeper({ pool, client: fixtureClient(), refresh: new RefreshService({ pool, client: fixtureClient(), now }), now }, accountB, 'zy_b'),
     ]);
     assert.equal(Number((await rows('SELECT COUNT(*) AS n FROM fantasy_league WHERE source_league_id = ?', [LEAGUE]))[0]!.n), 1);
+    assert.deepEqual(results.map((connection) => connection.status), ['active', 'active'], 'both connects succeeded');
+    const links = await rows('SELECT source_user_id FROM platform_user_league WHERE league_id = ? ORDER BY source_user_id', [await leagueId()]);
+    assert.deepEqual(links.map((row) => row.source_user_id), [USER_A, USER_B], 'both accounts linked to the one league');
   });
 
   test('the generation guard: a stale in-flight write cannot touch a reconnected or disconnected connection (§5.6)', async () => {
@@ -345,7 +359,210 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     assert.equal(league.settings.freshness.state, 'NOT_CURRENT');
     const dev = await graphql({ schema, source: 'mutation { connectSleeper(username: "zy_a") { id } }', contextValue: { user: { id: 0, firebaseUid: 'dev', isOperator: false } } });
     assert.equal(dev.errors?.[0]?.extensions?.code, 'ACCOUNT_REQUIRED');
+    resetConnectAttempts(); // the account connected above; the cooldown is tested separately
     const bad = await graphql({ schema, source: 'mutation { connectSleeper(username: "not valid!") { id } }', contextValue: { user: accountA } });
     assert.equal(bad.errors?.[0]?.extensions?.code, 'BAD_INPUT');
+  });
+
+  // ---------------------------------------------------------------- review findings (2026-12-01)
+
+  /** Asserts a mutation error code. */
+  const rejectsCode = async (promise: Promise<unknown>, code: string): Promise<void> => {
+    await assert.rejects(promise, (error: unknown) => error instanceof PlatformMutationError && error.code === code);
+  };
+  const deps = () => ({ pool, client: fixtureClient(), refresh, now });
+
+  test('connect limits: one attempt per minute, failed attempts included, refused before any platform call (owner, 2026-12-01)', async () => {
+    await rejectsCode(connectSleeper(deps(), accountA, 'zy_nobody'), 'PLATFORM_ERROR');
+    const before = calls.length;
+    await rejectsCode(connectSleeper(deps(), accountA, 'zy_a'), 'CONNECT_COOLDOWN');
+    await rejectsCode(connectSleeper(deps(), accountA, 'not valid!'), 'CONNECT_COOLDOWN');
+    assert.equal(calls.length, before, 'no platform call during the cooldown');
+    clock += 60_000;
+    assert.equal((await connectSleeper(deps(), accountA, 'zy_a')).status, 'active', 'accepted once the minute has passed');
+  });
+
+  test('connect limits: concurrent attempts from one account — exactly one proceeds', async () => {
+    const outcomes = await Promise.allSettled([connectSleeper(deps(), accountA, 'zy_a'), connectSleeper(deps(), accountA, 'zy_a')]);
+    assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
+    const refused = outcomes.find((outcome) => outcome.status === 'rejected');
+    assert.ok(refused?.status === 'rejected' && refused.reason instanceof PlatformMutationError && refused.reason.code === 'CONNECT_COOLDOWN');
+  });
+
+  test('connect limits: a sixth active connection is refused before any platform call', async () => {
+    const extra = ['zy_extra_1', 'zy_extra_2', 'zy_extra_3', 'zy_extra_4', 'zy_extra_5'];
+    await pool.query('INSERT INTO platform_user (source_code, source_user_id) VALUES ?', [extra.map((id) => ['sleeper', id])]);
+    await pool.query(
+      'INSERT INTO platform_connection (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES ?',
+      [extra.map((id) => [accountA.id, 'sleeper', id, 'username', 'active', now()])],
+    );
+    assert.equal(extra.length, MAX_ACTIVE_CONNECTIONS);
+    await rejectsCode(connectSleeper(deps(), accountA, 'zy_a'), 'CONNECTION_LIMIT');
+    assert.deepEqual(calls, [], 'refused before any outbound call');
+  });
+
+  test('connect limits: the count is re-checked under the account lock, so a connection added mid-call cannot exceed it', async () => {
+    const extra = ['zy_extra_1', 'zy_extra_2', 'zy_extra_3', 'zy_extra_4'];
+    await pool.query('INSERT INTO platform_user (source_code, source_user_id) VALUES ?', [[...extra, 'zy_extra_5'].map((id) => ['sleeper', id])]);
+    await pool.query(
+      'INSERT INTO platform_connection (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES ?',
+      [extra.map((id) => [accountA.id, 'sleeper', id, 'username', 'active', now()])],
+    );
+    // another request (or process) adds a fifth connection while this one reads the platform
+    onRequest = async (path) => {
+      if (path !== '/user/zy_a') return;
+      onRequest = undefined;
+      await pool.query(
+        "INSERT INTO platform_connection (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES (?, 'sleeper', 'zy_extra_5', 'username', 'active', ?)",
+        [accountA.id, now()],
+      );
+    };
+    await rejectsCode(connectSleeper(deps(), accountA, 'zy_a'), 'CONNECTION_LIMIT');
+    assert.equal(Number((await rows("SELECT COUNT(*) AS n FROM platform_connection WHERE user_id = ? AND status = 'active'", [accountA.id]))[0]!.n), MAX_ACTIVE_CONNECTIONS);
+  });
+
+  test('isViewerTeam counts active connections only (owner, 2026-12-01)', async () => {
+    const connection = await connectSleeper(deps(), accountA, 'zy_a');
+    const query = `query { fantasyLeague(id: "${String(await leagueId())}") { rosters { data { rosterId isViewerTeam } } } }`;
+    type Teams = { fantasyLeague: { rosters: { data: { rosterId: number; isViewerTeam: boolean }[] } } };
+    const active = (await graphql({ schema, source: query, contextValue: { user: accountA } })).data as Teams;
+    assert.deepEqual(active.fantasyLeague.rosters.data.map((team) => team.isViewerTeam), [true, false]);
+    await disconnectPlatform(deps(), accountA, connection.id);
+    const retained = (await graphql({ schema, source: query, contextValue: { user: accountA } })).data as Teams;
+    assert.deepEqual(retained.fantasyLeague.rosters.data.map((team) => team.isViewerTeam), [false, false]);
+  });
+
+  test('RETAINED access makes no platform call at all, even when the stored NFL state is old (§5.6)', async () => {
+    const connection = await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports();
+    await disconnectPlatform(deps(), accountA, connection.id);
+    await pool.query("UPDATE platform_nfl_state SET retrieved_at = '2000-01-01' WHERE source_code = 'sleeper'");
+    clock += 3_600_000;
+    calls = [];
+    const result = await graphql({
+      schema,
+      source: `query { fantasyLeague(id: "${String(await leagueId())}") { access settings { freshness { state } } members { freshness { state } } rosters { collection } standings { freshness { state } } matchups { week } transactions { week } unresolvedPlayers { sourcePlayerId } } platformConnections { health } fantasyLeagues { complete } }`,
+      contextValue: { user: accountA },
+    });
+    assert.equal(result.errors, undefined);
+    assert.deepEqual(calls, [], 'no call for a retained viewer');
+  });
+
+  test("another season is read from storage: no discovery call, and the current season's state is untouched", async () => {
+    await connectSleeper(deps(), accountA, 'zy_a');
+    const [before] = await findConnectionsForUser(pool, accountA.id);
+    calls = [];
+    const result = await graphql({ schema, source: 'query { fantasyLeagues(season: 2019) { season complete data { id } } }', contextValue: { user: accountA } });
+    assert.equal(result.errors, undefined);
+    assert.equal(calls.some((path) => path.includes('/leagues/nfl/2019')), false);
+    const [after] = await findConnectionsForUser(pool, accountA.id);
+    assert.equal(after!.syncSeason, before!.syncSeason);
+  });
+
+  test('a forced refresh of every resource reads /rosters once (§5.1)', async () => {
+    await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports();
+    clock += 120_000;
+    calls = [];
+    const result = await graphql({ schema, source: `mutation { refreshFantasyLeague(leagueId: "${String(await leagueId())}") { id } }`, contextValue: { user: accountA } });
+    assert.equal(result.errors, undefined);
+    assert.equal(calls.filter((path) => path.endsWith('/rosters')).length, 1);
+  });
+
+  test('absent matchup lists keep the stored lineup of a non-final week (owner, 2026-12-01)', async () => {
+    await connectSleeper(deps(), accountA, 'zy_a');
+    const id = await leagueId();
+    const before = Number((await rows('SELECT COUNT(*) AS n FROM fantasy_matchup_slot WHERE league_id = ? AND week = 2', [id]))[0]!.n);
+    assert.ok(before > 0);
+    fixtures[`/league/${LEAGUE}/matchups/2`] = [{ roster_id: 1, matchup_id: 1, points: 12 }, { roster_id: 2, matchup_id: 1, points: 10 }];
+    clock += 120_000;
+    assert.equal(await refresh.ensureFresh(id, 'matchups', 2, { force: true }), 'refreshed');
+    assert.equal(Number((await rows('SELECT COUNT(*) AS n FROM fantasy_matchup_slot WHERE league_id = ? AND week = 2', [id]))[0]!.n), before);
+    assert.equal(Number((await rows('SELECT source_points FROM fantasy_matchup_team WHERE league_id = ? AND week = 2 AND roster_id = 1', [id]))[0]!.source_points), 12);
+  });
+
+  test('a final week stays final when the current week goes backwards, so its rows are never pruned (ADR-0038)', async () => {
+    await connectSleeper(deps(), accountA, 'zy_a');
+    const id = await leagueId();
+    await refresh.ensureFresh(id, 'matchups', 1, { force: true });
+    await pool.query("UPDATE platform_nfl_state SET week = 1, leg = 1 WHERE source_code = 'sleeper'");
+    const week1 = fixtures[`/league/${LEAGUE}/matchups/1`] as Record<string, unknown>[];
+    fixtures[`/league/${LEAGUE}/matchups/1`] = [week1[0]];
+    clock += 120_000;
+    await refresh.ensureFresh(id, 'matchups', 1, { force: true });
+    const stored = await rows('SELECT roster_id, is_final FROM fantasy_matchup_team WHERE league_id = ? AND week = 1 ORDER BY roster_id', [id]);
+    assert.deepEqual(stored.map((row) => [row.roster_id, Number(row.is_final)]), [[1, 1], [2, 1]]);
+  });
+
+  test("a placeholder member never blanks a known user's display name (§2.3)", async () => {
+    await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports();
+    const id = await leagueId();
+    await pool.query("INSERT INTO platform_user (source_code, source_user_id, username, display_name) VALUES ('sleeper', 'zy_user_c', 'zy_c', 'ZY C')");
+    fixtures[`/league/${LEAGUE}/transactions/2`] = [{ transaction_id: 'zy_t2', type: 'free_agent', status: 'complete', leg: 2, creator: 'zy_user_c', roster_ids: [1], adds: { zy_9999: 1 } }];
+    clock += 120_000;
+    assert.equal(await refresh.ensureFresh(id, 'transactions', 2, { force: true }), 'refreshed');
+    const user = (await rows("SELECT username, display_name FROM platform_user WHERE source_user_id = 'zy_user_c'"))[0]!;
+    assert.deepEqual([user.username, user.display_name], ['zy_c', 'ZY C']);
+    const member = (await rows("SELECT left_at FROM fantasy_league_member WHERE league_id = ? AND source_user_id = 'zy_user_c'", [id]))[0]!;
+    assert.notEqual(member.left_at, null, 'placeholder member is marked departed');
+  });
+
+  test('invalidation: a new complete roster-changing transaction bumps rosters once; an unchanged re-read does not (§5.3)', async () => {
+    await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports();
+    const id = await leagueId();
+    const version = async (): Promise<number> =>
+      Number((await rows("SELECT invalidation_version FROM fantasy_league_sync WHERE league_id = ? AND resource = 'rosters'", [id]))[0]!.invalidation_version);
+    const start = await version();
+    fixtures[`/league/${LEAGUE}/transactions/2`] = [{ transaction_id: 'zy_t3', type: 'waiver', status: 'complete', leg: 2, roster_ids: [2], adds: { zy_9999: 2 } }];
+    clock += 120_000;
+    await refresh.ensureFresh(id, 'transactions', 2, { force: true });
+    assert.equal(await version(), start + 1);
+    clock += 120_000;
+    await refresh.ensureFresh(id, 'transactions', 2, { force: true });
+    assert.equal(await version(), start + 1, 'unchanged transaction: no new invalidation');
+  });
+
+  test('the daily job counts failed weeks instead of reporting success (§5.5)', async () => {
+    await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports();
+    clock += 120_000;
+    const ok = await syncHistory(pool, refresh);
+    assert.deepEqual([ok.leagues, ok.weeks, ok.failed], [1, 2, 0]);
+    delete fixtures[`/league/${LEAGUE}/matchups/1`];
+    clock += 120_000;
+    const failed = await syncHistory(pool, refresh);
+    assert.deepEqual([failed.weeks, failed.failed], [1, 1]);
+  });
+
+  test('negative GraphQL cases: malformed IDs, out-of-range arguments, unsafe usernames, other accounts (security baseline)', async () => {
+    const connection = await connectSleeper(deps(), accountA, 'zy_a');
+    const id = String(await leagueId());
+    for (const probe of ['0', '-1', '1 OR 1=1', '1e3', '99999999999999999999', String(Number(id) + 1000)]) {
+      const league = await graphql({ schema, source: 'query ($id: ID!) { fantasyLeague(id: $id) { id } }', variableValues: { id: probe }, contextValue: { user: accountA } });
+      assert.equal((league.data as { fantasyLeague: unknown }).fantasyLeague, null, probe);
+      const refreshProbe = await graphql({ schema, source: 'mutation ($id: ID!) { refreshFantasyLeague(leagueId: $id) { id } }', variableValues: { id: probe }, contextValue: { user: accountA } });
+      assert.equal(refreshProbe.errors?.[0]?.extensions?.code, 'NOT_FOUND', probe);
+    }
+    const asB = await graphql({ schema, source: 'query ($id: ID!) { fantasyLeague(id: $id) { id } }', variableValues: { id }, contextValue: { user: accountB } });
+    assert.equal((asB.data as { fantasyLeague: unknown }).fantasyLeague, null, "another account's league reads exactly like a missing one");
+    const reconnectAsB = await graphql({ schema, source: `mutation { reconnectPlatform(connectionId: "${String(connection.id)}") { id } }`, contextValue: { user: accountB } });
+    assert.equal(reconnectAsB.errors?.[0]?.extensions?.code, 'NOT_FOUND');
+    const listsAsB = await graphql({ schema, source: 'query { platformConnections { id } fantasyLeagues { data { id } } }', contextValue: { user: accountB } });
+    const listed = listsAsB.data as { platformConnections: unknown[]; fantasyLeagues: { data: unknown[] | null } };
+    assert.deepEqual(listed.platformConnections, []);
+    assert.equal(listed.fantasyLeagues.data, null);
+    const week = await graphql({ schema, source: `query { fantasyLeague(id: "${id}") { matchups(week: 23) { week } } }`, contextValue: { user: accountA } });
+    assert.equal(week.errors?.[0]?.extensions?.code, 'BAD_INPUT');
+    const season = await graphql({ schema, source: 'query { fantasyLeagues(season: 1999) { season } }', contextValue: { user: accountA } });
+    assert.equal(season.errors?.[0]?.extensions?.code, 'BAD_INPUT');
+    for (const username of ['../x', 'a/b', 'a%2Fb']) {
+      resetConnectAttempts();
+      calls = [];
+      const result = await graphql({ schema, source: 'mutation ($name: String!) { connectSleeper(username: $name) { id } }', variableValues: { name: username }, contextValue: { user: accountB } });
+      assert.equal(result.errors?.[0]?.extensions?.code, 'BAD_INPUT', username);
+      assert.deepEqual(calls, [], username);
+    }
   });
 });

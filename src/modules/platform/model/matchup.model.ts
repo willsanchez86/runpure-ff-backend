@@ -56,7 +56,13 @@ export async function writeMatchupWeek(
     'SELECT roster_id, slot_group, slot_index, source_player_id, source_points FROM fantasy_matchup_slot WHERE league_id = ? AND week = ?',
     [leagueId, week],
   );
-  const wasFinal = storedTeams.length > 0 && storedTeams.every((row) => Number(row.is_final) === 1);
+  // a week once final stays final: is_final never goes back to 0, so a final week is never pruned (ADR-0038)
+  const wasFinal = storedTeams.some((row) => Number(row.is_final) === 1);
+  /** The groups a matchup supplied; an undefined group was not sent and its stored slots stay (spec §2.3). */
+  const suppliedGroups = (matchup: NormalizedMatchup): ['starter' | 'bench', readonly MatchupSlotRow[]][] => [
+    ...(matchup.starters === undefined ? [] : [['starter', matchup.starters] as ['starter', readonly MatchupSlotRow[]]]),
+    ...(matchup.bench === undefined ? [] : [['bench', matchup.bench] as ['bench', readonly MatchupSlotRow[]]]),
+  ];
 
   // corrections: a stored final week whose values change (logged with counts, spec §5.5)
   if (wasFinal) {
@@ -65,8 +71,7 @@ export async function writeMatchupWeek(
     for (const matchup of matchups) {
       const team = teamByRoster.get(matchup.rosterId);
       if (!team || team.matchup_id !== matchup.matchupId || decimal(team.source_points) !== matchup.sourcePoints || decimal(team.source_custom_points) !== matchup.sourceCustomPoints) summary.corrections += 1;
-      const groups: [string, readonly MatchupSlotRow[]][] = [['starter', matchup.starters], ['bench', matchup.bench]];
-      for (const [group, slots] of groups) {
+      for (const [group, slots] of suppliedGroups(matchup)) {
         for (const slot of slots) {
           const storedSlot = slotByKey.get(`${String(matchup.rosterId)}:${group}:${String(slot.slotIndex)}`);
           const pointsChanged = slot.sourcePoints !== undefined && decimal(storedSlot?.source_points ?? null) !== slot.sourcePoints;
@@ -77,12 +82,13 @@ export async function writeMatchupWeek(
   }
 
   if (matchups.length > 0) {
-    await upsertRows(
-      connection,
-      'fantasy_matchup_team',
-      ['league_id', 'week', 'roster_id', 'matchup_id', 'source_points', 'source_custom_points', 'is_final'],
-      ['matchup_id', 'source_points', 'source_custom_points', 'is_final'],
-      matchups.map((matchup) => [leagueId, week, matchup.rosterId, matchup.matchupId, matchup.sourcePoints, matchup.sourceCustomPoints, isFinal]),
+    // ON DUPLICATE KEY on the primary key (the only unique key, R32); is_final only ever rises
+    const placeholders = matchups.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
+    await connection.query(
+      `INSERT INTO fantasy_matchup_team (league_id, week, roster_id, matchup_id, source_points, source_custom_points, is_final) VALUES ${placeholders} AS new
+       ON DUPLICATE KEY UPDATE matchup_id = new.matchup_id, source_points = new.source_points, source_custom_points = new.source_custom_points,
+         is_final = GREATEST(fantasy_matchup_team.is_final, new.is_final)`,
+      matchups.flatMap((matchup) => [leagueId, week, matchup.rosterId, matchup.matchupId, matchup.sourcePoints, matchup.sourceCustomPoints, isFinal]),
     );
   }
 
@@ -90,8 +96,7 @@ export async function writeMatchupWeek(
   const withPoints: (string | number | null)[][] = [];
   const withoutPoints: (string | number | null)[][] = [];
   for (const matchup of matchups) {
-    const groups: ['starter' | 'bench', readonly MatchupSlotRow[]][] = [['starter', matchup.starters], ['bench', matchup.bench]];
-    for (const [group, slots] of groups) {
+    for (const [group, slots] of suppliedGroups(matchup)) {
       for (const slot of slots) {
         const reference = resolveReference(slot.sourcePlayerId, mappings);
         const row = [leagueId, week, matchup.rosterId, group, slot.slotIndex, slot.sourcePlayerId, reference.gsisId, reference.teamAbbr, slot.sourcePoints ?? null];
@@ -107,16 +112,17 @@ export async function writeMatchupWeek(
   const absentTeams = storedTeams.filter((row) => !listed.includes(row.roster_id)).length;
   if (wasFinal || isFinal) {
     // historical record: nothing removed from a final week (ADR-0038)
-    const shrunk = matchups.some((matchup) => {
-      const count = (group: string): number => storedSlots.filter((row) => row.roster_id === matchup.rosterId && row.slot_group === group).length;
-      return count('starter') > matchup.starters.length || count('bench') > matchup.bench.length;
-    });
+    const shrunk = matchups.some((matchup) =>
+      suppliedGroups(matchup).some(([group, slots]) => storedSlots.filter((row) => row.roster_id === matchup.rosterId && row.slot_group === group).length > slots.length),
+    );
     if (absentTeams > 0 || shrunk) logEvent('platform.anomaly', { kind: 'final_week_rows_absent', league: leagueId, week, teams: absentTeams }, 'warn');
   } else {
     summary.removedTeams = await removeMatchupTeams(connection, leagueId, week, listed);
     for (const matchup of matchups) {
-      summary.removedSlots += await removeMatchupSlotsFrom(connection, leagueId, week, matchup.rosterId, 'starter', matchup.starters.length);
-      summary.removedSlots += await removeMatchupSlotsFrom(connection, leagueId, week, matchup.rosterId, 'bench', matchup.bench.length);
+      // only groups the response supplied are reconciled (owner, 2026-12-01)
+      for (const [group, slots] of suppliedGroups(matchup)) {
+        summary.removedSlots += await removeMatchupSlotsFrom(connection, leagueId, week, matchup.rosterId, group, slots.length);
+      }
     }
   }
   if (summary.corrections > 0) logEvent('platform.correction', { league: leagueId, week, rows: summary.corrections });

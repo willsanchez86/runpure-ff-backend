@@ -70,12 +70,23 @@ test('matchup: starters_points first, players_points for bench; absent points st
   assert.deepEqual(both.starters, [{ slotIndex: 0, sourcePlayerId: 'A', sourcePoints: 10 }, { slotIndex: 1, sourcePlayerId: null, sourcePoints: 0 }]);
   assert.deepEqual(both.bench, [{ slotIndex: 0, sourcePlayerId: 'B', sourcePoints: 4 }]);
   const none = normalizeMatchup({ rosterId: 1, matchupId: null, points: null, customPoints: null, starters: ['A'], players: ['A', 'B'], startersPoints: undefined, playersPoints: undefined });
-  assert.equal(none.starters[0]?.sourcePoints, undefined);
-  assert.equal(none.bench[0]?.sourcePoints, undefined);
+  assert.equal(none.starters?.[0]?.sourcePoints, undefined);
+  assert.equal(none.bench?.[0]?.sourcePoints, undefined);
   assert.equal(none.sourcePoints, null);
   const playersOnly = normalizeMatchup({ rosterId: 1, matchupId: 1, points: 1, customPoints: null, starters: ['A'], players: ['A', 'C'], startersPoints: undefined, playersPoints: new Map([['A', 7]]) });
-  assert.equal(playersOnly.starters[0]?.sourcePoints, 7);
-  assert.equal(playersOnly.bench[0]?.sourcePoints, null, 'sent, but not for this player');
+  assert.equal(playersOnly.starters?.[0]?.sourcePoints, 7);
+  assert.equal(playersOnly.bench?.[0]?.sourcePoints, null, 'sent, but not for this player');
+});
+
+test('matchup: absent starters or players are not supplied (undefined), never an empty lineup', () => {
+  const absent = normalizeMatchup({ rosterId: 1, matchupId: 1, points: 10, customPoints: null, starters: undefined, players: undefined, startersPoints: undefined, playersPoints: undefined });
+  assert.equal(absent.starters, undefined);
+  assert.equal(absent.bench, undefined);
+  const noPlayers = normalizeMatchup({ rosterId: 1, matchupId: 1, points: 10, customPoints: null, starters: ['A'], players: undefined, startersPoints: undefined, playersPoints: undefined });
+  assert.equal(noPlayers.starters?.length, 1);
+  assert.equal(noPlayers.bench, undefined, 'the bench needs both lists');
+  const empty = normalizeMatchup({ rosterId: 1, matchupId: 1, points: 0, customPoints: null, starters: [], players: [], startersPoints: undefined, playersPoints: undefined });
+  assert.deepEqual([empty.starters, empty.bench], [[], []]);
 });
 
 test('transaction: parties, consenters, adds, drops, picks and budget become rows; times become dates', () => {

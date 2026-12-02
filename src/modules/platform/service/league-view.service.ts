@@ -1,7 +1,7 @@
 /** Read models for the platform GraphQL contract (planning spec ff-platform-integration-spec §6). Every
  * function takes the viewer's resolved access; only ACTIVE access triggers a platform call, RETAINED access
  * serves the kept copy as NOT_CURRENT, and NONE never reaches these functions (spec §6.5). */
-import type { Pool } from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import type { ConnectionRecord } from '../model/connection.model.js';
 import {
   readCoOwners,
@@ -67,7 +67,8 @@ async function freshness(deps: ViewDeps, view: LeagueView, resource: LeagueResou
   const keyedWeek = resource === 'matchups' || resource === 'transactions' ? week : 0;
   if (view.access === 'ACTIVE') await deps.refresh.ensureFresh(view.league.id, resource, keyedWeek);
   const state = await readSync(deps.pool, view.league.id, resource, keyedWeek);
-  const currentWeek = keyedWeek === 0 ? 0 : await deps.refresh.currentWeek();
+  // a RETAINED viewer never triggers a platform call, not even for the NFL state (spec §5.6)
+  const currentWeek = keyedWeek === 0 ? 0 : await deps.refresh.currentWeek({ call: view.access === 'ACTIVE' });
   const limit = freshnessLimitMs(resource, keyedWeek, currentWeek);
   return { state, freshness: leagueResourceFreshness(state, limit, view.access, deps.now().getTime()) };
 }
@@ -103,9 +104,9 @@ export interface TeamView {
   isViewerTeam: boolean;
 }
 
-/** The viewer's platform user IDs (every connection), for isViewerTeam (spec §6.5). */
+/** The viewer's platform user IDs through ACTIVE connections only, for isViewerTeam (spec §6.5; owner, 2026-12-01). */
 async function viewerSourceUserIds(deps: ViewDeps, userId: number): Promise<Set<string>> {
-  const [rows] = await deps.pool.query<import('mysql2/promise').RowDataPacket[]>('SELECT source_user_id FROM platform_connection WHERE user_id = ?', [userId]);
+  const [rows] = await deps.pool.query<RowDataPacket[]>("SELECT source_user_id FROM platform_connection WHERE user_id = ? AND status = 'active'", [userId]);
   return new Set(rows.map((row) => String(row.source_user_id)));
 }
 
@@ -234,7 +235,7 @@ export async function viewConnection(deps: ViewDeps, connection: ConnectionRecor
   );
   const links = (await readLinksForUser(deps.pool, connection.userId, { season })).filter((link) => link.connectionId === connection.id && link.leftAt === null);
   const syncRows = await readSyncForLeagues(deps.pool, [...new Set(links.map((link) => link.leagueId))]);
-  const currentWeek = await deps.refresh.currentWeek();
+  const currentWeek = await deps.refresh.currentWeek({ call: false }); // health reads stored state only
   const outcomes = syncRows
     .filter((row) => row.week === 0 || row.week === currentWeek)
     .map((row) => ({ ...row, stale: !isFresh(row, freshnessLimitMs(row.resource, row.week, currentWeek), nowMs) }));

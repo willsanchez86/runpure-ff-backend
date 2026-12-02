@@ -37,6 +37,8 @@ export interface TransportResponse {
   headers: { get(name: string): string | null };
   /** The body as text; rejects once more than `maxBytes` arrive. */
   text(maxBytes: number): Promise<string>;
+  /** Releases a body that won't be read (a non-200 response), so its socket is freed at once. */
+  discard?(): Promise<void>;
 }
 
 /** Performs one GET; the default uses fetch. */
@@ -123,12 +125,15 @@ export const sleeperRequests = {
   players: (): SleeperRequest => ({ resource: 'players', path: '/players/nfl' }),
 };
 
-/** The default transport: fetch with redirects refused and a streamed body cap. */
-const fetchTransport: Transport = async (url, init) => {
+/** The default transport: fetch with redirects refused and a streamed body cap (exported for its own tests). */
+export const fetchTransport: Transport = async (url, init) => {
   const response = await fetch(url, { ...init, redirect: 'manual' });
   return {
     status: response.status,
     headers: response.headers,
+    async discard(): Promise<void> {
+      await response.body?.cancel();
+    },
     async text(maxBytes: number): Promise<string> {
       const declared = Number(response.headers.get('content-length') ?? '0');
       if (declared > maxBytes) throw new SleeperError('MALFORMED_RESPONSE', 'response body over the cap');
@@ -241,7 +246,11 @@ export class SleeperClient {
         }),
         aborted,
       ]);
-      if (response.status !== 200) return { status: response.status, retryAfter: response.headers.get('retry-after') };
+      if (response.status !== 200) {
+        // a non-200 body is never read: release it so the socket is freed (security review, 2026-12-01)
+        await response.discard?.().catch(() => undefined);
+        return { status: response.status, retryAfter: response.headers.get('retry-after') };
+      }
       const cap = request.resource === 'players' ? this.playersMaxBodyBytes : this.maxBodyBytes;
       const text = await Promise.race([response.text(cap), aborted]);
       try {

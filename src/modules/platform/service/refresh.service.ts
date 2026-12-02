@@ -87,16 +87,29 @@ export interface RefreshDeps {
   now?: () => Date;
 }
 
-/** Leagues whose status means a null players or starters list is empty (spec §6.3). */
+/** A league status after which every week is final (spec §5.5). */
 const COMPLETE_STATUS = 'complete';
+
+/** After a failed NFL state read, no new read is tried for this long (security review, 2026-12-01). */
+export const NFL_STATE_RETRY_MS = 5 * MINUTE;
+
+/** Most player labels held in memory (the players map is read at most daily; spec §1). */
+const MAX_LABELS = 5_000;
+
+/** What one ensureFresh call did. */
+export type RefreshOutcome = 'fresh' | 'cooldown' | 'refreshed' | 'failed';
 
 /** Refreshes platform data on request (ADR-0032). One instance per process; holds the in-flight map. */
 export class RefreshService {
   private readonly pool: Pool;
   private readonly client: SleeperClient;
   private readonly now: () => Date;
-  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
+  /** Keys logged today; cleared when the day changes so it never grows without bound. */
   private readonly unmappedLogged = new Set<string>();
+  private unmappedDay = '';
+  /** When the last NFL state read failed; no new read is tried within NFL_STATE_RETRY_MS of it. */
+  private nflStateFailedAt = 0;
 
   /** Builds the service. */
   constructor(deps: RefreshDeps) {
@@ -108,25 +121,36 @@ export class RefreshService {
   /** Logs unmapped field paths at most once per league, endpoint and day (Appendix A rule 3). */
   private logUnmapped(scope: string, endpoint: string, unmapped: UnmappedFields): void {
     if (unmapped.size === 0) return;
-    const key = `${scope}:${endpoint}:${this.now().toISOString().slice(0, 10)}`;
+    const day = this.now().toISOString().slice(0, 10);
+    if (day !== this.unmappedDay) {
+      this.unmappedLogged.clear();
+      this.unmappedDay = day;
+    }
+    const key = `${scope}:${endpoint}`;
     if (this.unmappedLogged.has(key)) return;
     this.unmappedLogged.add(key);
     logEvent('platform.unmapped_field', { scope, endpoint, fields: [...unmapped].sort().join(',') });
   }
 
-  /** Runs `work` once per key at a time; concurrent callers share it. */
-  private coalesce(key: string, work: () => Promise<void>): Promise<void> {
-    const existing = this.inFlight.get(key);
+  /** Runs `work` once per key at a time; concurrent callers share its result. */
+  private coalesce<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const existing = this.inFlight.get(key) as Promise<T> | undefined;
     if (existing) return existing;
     const call = work().finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, call);
     return call;
   }
 
-  /** The stored NFL state, refreshed when older than 24 hours; undefined only when never retrieved. */
-  async nflState(): Promise<NflStateRecord | undefined> {
+  /**
+   * The stored NFL state, refreshed when older than 24 hours; undefined only when never retrieved. With
+   * `call: false` (a RETAINED viewer, spec §5.6) the stored copy is returned and no platform call is made.
+   * After a failed read, no new read is tried for NFL_STATE_RETRY_MS (security review, 2026-12-01).
+   */
+  async nflState(options: { call?: boolean } = {}): Promise<NflStateRecord | undefined> {
     const stored = await readNflState(this.pool, SLEEPER);
-    if (stored && this.now().getTime() - stored.retrievedAt.getTime() <= FRESHNESS_LIMITS_MS.nflState) return stored;
+    const nowMs = this.now().getTime();
+    if (stored && nowMs - stored.retrievedAt.getTime() <= FRESHNESS_LIMITS_MS.nflState) return stored;
+    if (options.call === false || nowMs - this.nflStateFailedAt < NFL_STATE_RETRY_MS) return stored;
     await this.coalesce('nfl_state', async () => {
       const at = this.now();
       try {
@@ -135,6 +159,7 @@ export class RefreshService {
         this.logUnmapped('nfl', 'nfl_state', unmapped);
         await inTransaction(this.pool, (connection) => writeNflState(connection, SLEEPER, state, at));
       } catch (error) {
+        this.nflStateFailedAt = at.getTime();
         const code = error instanceof SleeperError ? error.code : null;
         logEvent('platform.error', { resource: 'nfl_state', code: code ?? 'internal' }, 'warn');
         if (stored && code) await inTransaction(this.pool, (connection) => recordNflStateFailure(connection, SLEEPER, at, code));
@@ -143,18 +168,19 @@ export class RefreshService {
     return readNflState(this.pool, SLEEPER);
   }
 
-  /** The current week: the platform's leg, else its week; 1 before any state exists. */
-  async currentWeek(): Promise<number> {
-    const state = await this.nflState();
+  /** The current week: the platform's leg, else its week; 1 before any state exists. `call: false` never calls. */
+  async currentWeek(options: { call?: boolean } = {}): Promise<number> {
+    const state = await this.nflState(options);
     return state?.leg ?? state?.week ?? 1;
   }
 
   /**
    * Blocking refresh of one league resource (spec §5.1). Fresh and not forced: nothing. Forced within the
-   * cooldown: nothing. Otherwise one coalesced read, written in one transaction. Never throws for a
-   * platform failure: the failure is recorded on the sync row and the last good data stays.
+   * cooldown: nothing. Otherwise one coalesced read, written in one transaction. Never throws: the outcome
+   * is returned (the daily job counts failures), a platform failure is recorded on the sync row, and the
+   * last good data stays.
    */
-  async ensureFresh(leagueId: number, resource: LeagueResource, week: number, options: { force?: boolean } = {}): Promise<void> {
+  async ensureFresh(leagueId: number, resource: LeagueResource, week: number, options: { force?: boolean } = {}): Promise<RefreshOutcome> {
     const keyedWeek = syncWeek(resource, week);
     const state = await readSync(this.pool, leagueId, resource, keyedWeek);
     const nowMs = this.now().getTime();
@@ -163,23 +189,24 @@ export class RefreshService {
     if (options.force) {
       if (inCooldown(state, nowMs)) {
         logEvent('platform.cache', { resource, league: leagueId, outcome: 'cooldown' });
-        return;
+        return 'cooldown';
       }
       await inTransaction(this.pool, (connection) => recordForced(connection, leagueId, resource, keyedWeek, this.now()));
     } else if (isFresh(state, limit, nowMs)) {
       logEvent('platform.cache', { resource, league: leagueId, outcome: 'fresh' });
-      return;
+      return 'fresh';
     }
     logEvent('platform.cache', { resource, league: leagueId, outcome: state?.successAt ? 'stale' : 'miss' });
     // rosters and standings share one endpoint (spec §5.1)
     const readResource = resource === 'standings' ? 'rosters' : resource;
-    await this.coalesce(`${String(leagueId)}:${readResource}:${String(keyedWeek)}`, () => this.refresh(leagueId, readResource, keyedWeek));
+    const ok = await this.coalesce(`${String(leagueId)}:${readResource}:${String(keyedWeek)}`, () => this.refresh(leagueId, readResource, keyedWeek));
+    return ok ? 'refreshed' : 'failed';
   }
 
-  /** One read of a resource and its write; failures are recorded, never thrown. */
-  private async refresh(leagueId: number, resource: LeagueResource, week: number): Promise<void> {
+  /** One read of a resource and its write; returns false on failure. Failures are recorded, never thrown. */
+  private async refresh(leagueId: number, resource: LeagueResource, week: number): Promise<boolean> {
     const league = await readLeague(this.pool, leagueId);
-    if (!league) return;
+    if (!league) return false;
     const startedAt = this.now();
     const startedVersion = await inTransaction(this.pool, (connection) => recordAttempt(connection, leagueId, resource, week, startedAt));
     try {
@@ -201,23 +228,30 @@ export class RefreshService {
           await this.refreshTransactions(league, week, startedVersion);
           break;
       }
+      return true;
     } catch (error) {
       // only a platform failure is a PlatformError value; anything else is logged and the data stays as it was
       if (!(error instanceof SleeperError)) {
         logEvent('platform.error', { resource, league: leagueId, message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }, 'error');
-        return;
+        return false;
       }
       logEvent('platform.error', { resource, league: leagueId, code: error.code }, 'warn');
       await inTransaction(this.pool, async (connection) => {
         await recordFailure(connection, leagueId, resource, week, this.now(), error.code);
         if (resource === 'rosters') await recordFailure(connection, leagueId, 'standings', 0, this.now(), error.code);
       });
+      return false;
     }
   }
 
-  /** Locks the resource's sync row, runs the write, records success (spec §2.3 "Atomicity"). */
+  /**
+   * Locks the resource's sync row, runs the write, records success (spec §2.3 "Atomicity"). A transactions
+   * write may invalidate rosters, so it locks the rosters sync row first: the same order a roster write
+   * uses (rosters sync row, then teams), so the two never deadlock (review, 2026-12-01).
+   */
   private async writeLocked(league: LeagueRecord, resource: LeagueResource, week: number, startedVersion: number, write: (connection: PoolConnection) => Promise<void>): Promise<void> {
     await inTransaction(this.pool, async (connection) => {
+      if (resource === 'transactions') await readSync(connection, league.id, 'rosters', 0, true);
       await readSync(connection, league.id, resource, week, true);
       await write(connection);
       await recordSuccess(connection, league.id, resource, week, this.now(), startedVersion);
@@ -312,7 +346,7 @@ export class RefreshService {
     await this.writeLocked(league, 'matchups', week, startedVersion, async (connection) => {
       await this.requireRosters(connection, league, rosterIds);
       const normalized = matchups.map(normalizeMatchup);
-      const ids = normalized.flatMap((matchup) => [...matchup.starters, ...matchup.bench].map((slot) => slot.sourcePlayerId));
+      const ids = normalized.flatMap((matchup) => [...(matchup.starters ?? []), ...(matchup.bench ?? [])].map((slot) => slot.sourcePlayerId));
       const mappings = await loadMappings(connection, league.sourceCode, ids);
       const summary = await writeMatchupWeek(connection, league.id, week, normalized, mappings, isFinal);
       const scoresSent = matchups.some((matchup) => matchup.startersPoints !== undefined || matchup.playersPoints !== undefined);
@@ -354,6 +388,8 @@ export class RefreshService {
       this.labelsFetchedAt = this.now().getTime();
       try {
         const fetched = parsePlayerLabels(await this.client.get(sleeperRequests.players()), new Set(missing));
+        // bounded: labels are a convenience, re-read at most daily
+        if (this.labels.size + fetched.size > MAX_LABELS) this.labels.clear();
         for (const [playerId, label] of fetched) this.labels.set(playerId, label);
       } catch (error) {
         logEvent('platform.error', { resource: 'players', code: error instanceof SleeperError ? error.code : 'internal' }, 'warn');
@@ -374,8 +410,7 @@ export class RefreshService {
     const nowMs = this.now().getTime();
     const fresh = connection.syncSeason === season && connection.syncSuccessAt !== null && nowMs - connection.syncSuccessAt.getTime() <= FRESHNESS_LIMITS_MS.discovery;
     if (fresh && !options.force) return true;
-    let ok = true;
-    await this.coalesce(`discovery:${String(connection.id)}:${String(season)}`, async () => {
+    return this.coalesce(`discovery:${String(connection.id)}:${String(season)}`, async (): Promise<boolean> => {
       const attemptAt = this.now();
       try {
         const unmapped: UnmappedFields = new Set();
@@ -388,16 +423,16 @@ export class RefreshService {
           await recordDiscovery(db, connection.id, connection.generation, { attemptAt, successAt: this.now(), season });
           logEvent('platform.sync', { resource: 'discovery', connection: connection.id, leagues: leagueIds.length, departed });
         });
+        return true;
       } catch (error) {
-        ok = false;
         if (!(error instanceof SleeperError)) {
           logEvent('platform.error', { resource: 'discovery', connection: connection.id, message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }, 'error');
-          return;
+          return false;
         }
         logEvent('platform.error', { resource: 'discovery', connection: connection.id, code: error.code }, 'warn');
         await recordDiscovery(this.pool, connection.id, connection.generation, { attemptAt, errorCode: error.code, season });
+        return false;
       }
     });
-    return ok;
   }
 }

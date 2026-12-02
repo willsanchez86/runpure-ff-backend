@@ -44,7 +44,8 @@ export function resourceFreshness(
   let freshnessState: FreshnessState;
   if (successAt === null) freshnessState = 'UNAVAILABLE';
   else if (access !== 'ACTIVE') freshnessState = 'NOT_CURRENT';
-  else freshnessState = fresh ? 'FRESH' : 'STALE';
+  // a latest attempt that failed is STALE even inside the limit (spec §6.2; review, 2026-12-01)
+  else freshnessState = fresh && !failing ? 'FRESH' : 'STALE';
   return {
     state: freshnessState,
     maxAgeSeconds: Math.round(limitMs / 1000),

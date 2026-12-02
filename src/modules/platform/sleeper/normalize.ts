@@ -109,12 +109,15 @@ export interface NormalizedMatchup {
   matchupId: number | null;
   sourcePoints: number | null;
   sourceCustomPoints: number | null;
-  starters: MatchupSlotRow[];
-  bench: MatchupSlotRow[];
+  /** undefined: the starters list was not supplied; stored starter slots stay (spec §2.3). */
+  starters: MatchupSlotRow[] | undefined;
+  /** undefined: players or starters not supplied, so the bench can't be derived; stored bench slots stay. */
+  bench: MatchupSlotRow[] | undefined;
 }
 
 /** One validated matchup → rows (Appendix A §A9). Per-player points come from starters_points, else
- * players_points; when neither was sent, they are `undefined` and the stored values stay. */
+ * players_points; when neither was sent, they are `undefined` and the stored values stay. A list that
+ * wasn't sent leaves its group `undefined`, never empty. */
 export function normalizeMatchup(matchup: SleeperMatchup): NormalizedMatchup {
   const pointsOf = (playerId: string | null, starterIndex?: number): number | null | undefined => {
     if (starterIndex !== undefined && matchup.startersPoints !== undefined) return matchup.startersPoints[starterIndex] ?? null;
@@ -122,10 +125,14 @@ export function normalizeMatchup(matchup: SleeperMatchup): NormalizedMatchup {
     if (playerId === null) return null;
     return matchup.playersPoints.get(playerId) ?? null;
   };
-  const starters = slots(matchup.starters).map((slot) => ({ ...slot, sourcePoints: pointsOf(slot.sourcePlayerId, slot.slotIndex) }));
-  const starting = new Set(matchup.starters);
-  const benchIds = [...new Set(matchup.players)].filter((playerId) => playerId !== EMPTY_SLOT && !starting.has(playerId));
-  const bench = slots(benchIds).map((slot) => ({ ...slot, sourcePoints: pointsOf(slot.sourcePlayerId) }));
+  const starters =
+    matchup.starters === undefined ? undefined : slots(matchup.starters).map((slot) => ({ ...slot, sourcePoints: pointsOf(slot.sourcePlayerId, slot.slotIndex) }));
+  let bench: MatchupSlotRow[] | undefined;
+  if (matchup.players !== undefined && matchup.starters !== undefined) {
+    const starting = new Set(matchup.starters);
+    const benchIds = [...new Set(matchup.players)].filter((playerId) => playerId !== EMPTY_SLOT && !starting.has(playerId));
+    bench = slots(benchIds).map((slot) => ({ ...slot, sourcePoints: pointsOf(slot.sourcePlayerId) }));
+  }
   return {
     rosterId: matchup.rosterId,
     matchupId: matchup.matchupId,

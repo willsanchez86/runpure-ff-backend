@@ -278,7 +278,7 @@ test('transactions: parties, assets and timestamps kept; metadata excluded; unli
 });
 
 test('transactions: malformed values and repeated keys are rejected', () => {
-  const base = { transaction_id: '16', type: 'trade', status: 'complete' };
+  const base = { transaction_id: '16', type: 'trade', status: 'complete', leg: 1, roster_ids: [1, 2] };
   malformed(() => parseTransactions([{ ...base, adds: { '4046': 'two' } }]));
   malformed(() => parseTransactions([{ ...base, adds: { '4046': 65 } }]));
   malformed(() => parseTransactions([{ ...base, leg: 23 }]));
@@ -309,4 +309,18 @@ test('players map: only the requested IDs are labelled', () => {
   assert.deepEqual([...labels.keys()], ['9999']);
   assert.equal(labels.get('9999')?.name, 'Unmapped Rookie');
   malformed(() => parsePlayerLabels([], new Set(['1'])));
+});
+
+test('matchups: absent or null starters and players are not supplied (undefined), never an empty lineup', () => {
+  const [absent, nulls] = parseMatchups([{ roster_id: 1, matchup_id: 1, points: 10 }, { roster_id: 2, matchup_id: 1, starters: null, players: null }]);
+  assert.deepEqual([absent?.starters, absent?.players, nulls?.starters, nulls?.players], [undefined, undefined, undefined, undefined]);
+  malformed(() => parseMatchups([{ roster_id: 1, starters_points: [1] }]));
+});
+
+test('transactions: leg and roster_ids are required (Appendix A §A10); times must fit DATETIME', () => {
+  const base = { transaction_id: '17', type: 'free_agent', status: 'complete', leg: 3, roster_ids: [1] };
+  assert.equal(parseTransactions([base])[0]?.week, 3);
+  malformed(() => parseTransactions([{ ...base, leg: null }]));
+  malformed(() => parseTransactions([{ ...base, roster_ids: null }]));
+  malformed(() => parseTransactions([{ ...base, created: 9_000_000_000_000 }]));
 });

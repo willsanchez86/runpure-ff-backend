@@ -7,9 +7,9 @@ import type { ConnectionRecord } from '../model/connection.model.js';
 import { readLeague, readLinksForUser, readSyncedLeagueIds } from '../model/read.model.js';
 import type { RefreshService } from './refresh.service.js';
 
-/** The season discovery uses: the platform's current season, else the calendar year. */
-export async function currentSeason(refresh: RefreshService, now: Date = new Date()): Promise<number> {
-  return (await refresh.nflState())?.season ?? now.getUTCFullYear();
+/** The season discovery uses: the platform's current season, else the calendar year. `call: false` reads only stored state. */
+export async function currentSeason(refresh: RefreshService, options: { call?: boolean } = {}): Promise<number> {
+  return (await refresh.nflState(options))?.season ?? new Date().getUTCFullYear();
 }
 
 /** The weeks a league has data for, oldest first: its start week (default 1) through `lastWeek`. */
@@ -89,13 +89,14 @@ export async function syncHistory(pool: Pool, refresh: RefreshService): Promise<
     const league = await readLeague(pool, leagueId);
     if (!league) continue;
     for (const week of leagueWeeks(league.settings.startWeek, currentWeek)) {
-      try {
-        await refresh.ensureFresh(leagueId, 'matchups', week, { force: true });
-        await refresh.ensureFresh(leagueId, 'transactions', week, { force: true });
-        summary.weeks += 1;
-      } catch (error) {
+      // a week counts as synchronized only when both reads succeeded; a failure or a cooldown refusal is
+      // counted, so job_run reports it (review, 2026-12-01)
+      const matchups = await refresh.ensureFresh(leagueId, 'matchups', week, { force: true });
+      const transactions = await refresh.ensureFresh(leagueId, 'transactions', week, { force: true });
+      if (matchups === 'refreshed' && transactions === 'refreshed') summary.weeks += 1;
+      else {
         summary.failed += 1;
-        logEvent('platform.error', { job: 'history', league: leagueId, week, message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }, 'error');
+        logEvent('platform.error', { job: 'history', league: leagueId, week, matchups, transactions }, 'warn');
       }
     }
   }

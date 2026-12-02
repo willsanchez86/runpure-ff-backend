@@ -189,8 +189,14 @@ export async function missingMembers(connection: PoolConnection, leagueId: numbe
 export async function addPlaceholderMembers(connection: PoolConnection, sourceCode: string, leagueId: number, userIds: readonly string[], at: Date): Promise<void> {
   if (userIds.length === 0) return;
   logEvent('platform.anomaly', { kind: 'unlisted_member', league: leagueId, count: userIds.length }, 'warn');
-  await writePlatformUsers(connection, sourceCode, userIds.map((userId) => ({ userId, username: undefined, displayName: null })));
-  // display_name is not overwritten for a user already known: COALESCE keeps it
+  // a minimal platform user only where none exists: a known user's username and display name are never
+  // touched (review, 2026-12-01). The update list rewrites a value with itself, so nothing changes.
+  await connection.query(
+    `INSERT INTO platform_user (source_code, source_user_id, username, display_name) VALUES ${userIds.map(() => '(?, ?, NULL, NULL)').join(', ')} AS new
+     ON DUPLICATE KEY UPDATE display_name = platform_user.display_name`,
+    userIds.flatMap((userId) => [sourceCode, userId]),
+  );
+  // left_at is set only for a new placeholder; an existing member keeps its own
   await connection.query(
     `INSERT INTO fantasy_league_member (league_id, source_code, source_user_id, team_name, is_commissioner, left_at) VALUES ${userIds.map(() => '(?, ?, ?, NULL, FALSE, ?)').join(', ')} AS new
      ON DUPLICATE KEY UPDATE left_at = COALESCE(fantasy_league_member.left_at, new.left_at)`,

@@ -93,3 +93,10 @@ test('health: OK, OUT_OF_DATE, BROKEN and RECONNECT_NEEDED', () => {
   assert.equal(connectionHealth(connection({ syncErrorAt: at(1), syncErrorCode: 'LIVE_DISABLED' }), [], NOW), 'BROKEN');
   assert.equal(connectionHealth(connection({ syncErrorAt: at(1), syncErrorCode: 'NOT_FOUND' }), [], NOW), 'RECONNECT_NEEDED');
 });
+
+test('freshness: a failed latest attempt inside the limit is STALE with its error, never FRESH (§6.2)', () => {
+  const limit = 5 * 60_000;
+  const failed = leagueResourceFreshness(sync({ successAt: at(2), errorAt: at(1), errorCode: 'TIMEOUT' }), limit, 'ACTIVE', NOW);
+  assert.equal(failed.state, 'STALE');
+  assert.equal(failed.error?.code, 'TIMEOUT');
+});
