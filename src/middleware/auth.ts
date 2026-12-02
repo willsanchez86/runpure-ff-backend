@@ -1,6 +1,6 @@
 /** Firebase ID-token check in front of the GraphQL endpoint (ADR-0015, ADR-0040; ADR-0017 item 2). */
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { env } from '../config/env.js';
 import { getPool } from '../db/pool.js';
@@ -37,8 +37,8 @@ export interface AuthDeps {
 const defaults: AuthDeps = {
   authDisabled: env.authDisabled,
   verifyToken: async (token) => {
-    // Credentials come from GOOGLE_APPLICATION_CREDENTIALS, a key file outside the repo (ADR-0015).
-    if (getApps().length === 0) initializeApp({ credential: applicationDefault() });
+    // The service-account key comes from the FIREBASE_SERVICE_ACCOUNT setting (ADR-0015).
+    if (getApps().length === 0) initializeApp({ credential: cert(env.firebaseServiceAccount()) });
     const decoded = await getAuth().verifyIdToken(token);
     return { uid: decoded.uid, authTime: decoded.auth_time };
   },
