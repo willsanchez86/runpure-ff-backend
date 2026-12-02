@@ -22,7 +22,7 @@ const PLATFORM_TABLES = ['team_source', 'platform_user', 'user_platforms', 'plat
 /** Every table of the schema, including the pipeline tables and users. */
 const ALL_TABLES = ['team', 'player', 'game', 'player_week_stat', 'team_week_stat', 'roster', 'injury_report',
   'snap_count', 'depth_chart', 'play', 'source', 'player_source', 'game_source', 'stadium', 'position_group',
-  'position', 'roster_status', 'ingest_ledger', 'job_run', 'users', 'user_logins', ...PLATFORM_TABLES];
+  'position', 'roster_status', 'ingest_ledger', 'job_run', 'users', 'user_logins', 'user_watch_list', ...PLATFORM_TABLES];
 
 /** Foreign keys the decisions require, as `table.column -> parent.column` (composite keys joined by `+`). */
 const REQUIRED_FOREIGN_KEYS = [
@@ -40,6 +40,7 @@ const REQUIRED_FOREIGN_KEYS = [
   'game_source.game_id -> game.game_id', 'game_source.source_code -> source.source_code',
   // platform tables: composite keys prove a child belongs to the same league and platform (R5, R8)
   'team_source.team_abbr -> team.team_abbr', 'user_platforms.user_id -> users.user_id', 'user_logins.user_id -> users.user_id',
+  'user_watch_list.user_id -> users.user_id', 'user_watch_list.gsis_id -> player.gsis_id', 'user_watch_list.team_abbr -> team.team_abbr',
   'user_platforms.source_code+source_user_id -> platform_user.source_code+source_user_id',
   'user_leagues.league_id+source_code -> fantasy_league.id+source_code',
   'fantasy_league_member.league_id+source_code -> fantasy_league.id+source_code',
@@ -90,7 +91,7 @@ describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' },
     );
     const present = new Set(rows.map((row) => `${row.child}.${row.child_columns} -> ${row.parent}.${row.parent_columns}`));
     assert.deepEqual(REQUIRED_FOREIGN_KEYS.filter((key) => !present.has(key)), []);
-    assert.equal(rows.length, 128); // 86 before 0018, which adds 41; 0019 adds user_logins -> users
+    assert.equal(rows.length, 131); // 86 before 0018, which adds 41; 0019 adds user_logins -> users; 0020 adds user_watch_list's three
     assert.deepEqual(rows.filter((row) => /_ibfk_\d+$/.test(row.name)).map((row) => row.name), []);
     // All 48 player columns of play point at player (26 single-role, 22 numbered slots: ADR-0027).
     assert.equal(rows.filter((row) => row.child === 'play' && row.parent === 'player').length, 48);

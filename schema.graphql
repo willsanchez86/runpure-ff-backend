@@ -389,6 +389,11 @@ type MatchupTeam {
 }
 
 type Mutation {
+  """Adds 1 to 50 players or team defenses; all of them or none."""
+  addToWatchList(playerIds: [ID!]!): WatchListChange!
+
+  """Removes every entry."""
+  clearWatchList: WatchListChange!
   connectSleeper(username: String!): PlatformConnection!
   disconnectPlatform(connectionId: ID!): PlatformConnection!
   reconnectPlatform(connectionId: ID!): PlatformConnection!
@@ -397,6 +402,9 @@ type Mutation {
   Forced refresh; 60-second cooldown per resource; RETAINED access refreshes nothing.
   """
   refreshFantasyLeague(leagueId: ID!, resources: [LeagueResource!]): FantasyLeague!
+
+  """Removes 1 to 50 entries; an absent one is reported as unchanged."""
+  removeFromWatchList(playerIds: [ID!]!): WatchListChange!
 
   """Records this sign-in, creating the account on the first one."""
   signIn: User!
@@ -559,6 +567,9 @@ type Query {
 
   """All 32 teams with venue facts and the derived bye week."""
   teams(season: Int!): [Team!]!
+
+  """The signed-in account's watch list, oldest entry first."""
+  watchList: [WatchListEntry!]!
 }
 
 type RbStatLine implements StatLine {
@@ -757,6 +768,34 @@ type WaiverRules {
   dailyLastRan: Int
   dayOfWeek: Int
   type: Int
+}
+
+"""What one change did, and the list after it."""
+type WatchListChange {
+  """Entries this call added or removed."""
+  changed: [ID!]!
+
+  """Already present (add) or not present (remove)."""
+  unchanged: [ID!]!
+  watchList: [WatchListEntry!]!
+}
+
+"""One entry of the signed-in account's watch list."""
+type WatchListEntry {
+  """ISO-8601 UTC."""
+  addedAt: String!
+  kind: WatchListKind!
+  name: String!
+
+  """gsis_id, or DEF-<team> for a team defense."""
+  playerId: ID!
+  position: String!
+  team: String
+}
+
+enum WatchListKind {
+  PLAYER
+  TEAM_DEFENSE
 }
 
 type WrTeStatLine implements StatLine {

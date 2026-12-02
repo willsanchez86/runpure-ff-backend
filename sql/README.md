@@ -41,3 +41,6 @@ doesn't define then fails the players load until nflverse adds it.
 `0018_platform_connections.sql` adds the platform tables. `0019_accounts.sql` makes the Firebase uid the
 account ID, renames two platform tables and adds `user_logins` (ADR-0041 to ADR-0043). The old code can't
 run on the new tables: stop the backend, take a backup, run `0019`, then start the new backend.
+
+`0020_user_watch_list.sql` adds the watch list (ADR-0046). It only adds a table, so apply it before deploying the
+backend that uses it. Rollback: deploy a backend without the feature, back up, then `DROP TABLE user_watch_list`.

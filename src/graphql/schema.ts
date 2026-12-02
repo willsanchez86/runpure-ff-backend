@@ -4,6 +4,7 @@ import '../modules/account/graphql/account.graphql.js';
 import '../modules/nfl/graphql/nfl.graphql.js';
 import '../modules/pipeline/graphql/pipeline.graphql.js';
 import '../modules/platform/graphql/platform.graphql.js';
+import '../modules/watchlist/graphql/watch-list.graphql.js';
 
 /** The executable schema served at /graphql and printed to schema.graphql. */
 export const schema = builder.toSchema();
