@@ -1,5 +1,6 @@
 /** Environment settings, read and validated once at startup (see .env.example). */
 import 'dotenv/config';
+import type { ServiceAccount } from 'firebase-admin/app';
 
 /** Reads a numeric variable, or the fallback when unset; throws on a non-number. */
 function num(name: string, fallback: number): number {
@@ -30,6 +31,16 @@ export const env = {
     const value = process.env.DATABASE_URL;
     if (!value) throw new Error('DATABASE_URL is not set (see .env.example)');
     return value;
+  },
+
+  /** The Firebase service-account key: the JSON Firebase downloads (ADR-0015). Read lazily, like databaseUrl. */
+  firebaseServiceAccount(): ServiceAccount {
+    try {
+      return JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT ?? '') as ServiceAccount;
+    } catch {
+      // the parser's own message would quote part of the key
+      throw new Error('FIREBASE_SERVICE_ACCOUNT is missing or is not valid JSON');
+    }
   },
 
   /** The only origin CORS allows (ADR-0014). */

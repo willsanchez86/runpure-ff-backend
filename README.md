@@ -33,8 +33,8 @@ is applied by hand (ADR-0011) — there is no migration runner.
    - `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — the Docker database.
    - `DATABASE_URL` — how the app and jobs connect, e.g.
      `mysql://<MYSQL_USER>:<MYSQL_PASSWORD>@127.0.0.1:3306/<MYSQL_DATABASE>`.
-   - `GOOGLE_APPLICATION_CREDENTIALS` — a Firebase service-account key file kept outside the
-     repo (ADR-0015). Needed only for the GraphQL API, not the pipeline jobs.
+   - `FIREBASE_SERVICE_ACCOUNT` — the Firebase service-account key (ADR-0015): the JSON Firebase
+     downloads, between single quotes. Needed only for the GraphQL API, not the pipeline jobs.
 3. **Start the database:** `docker compose up -d`. This runs MySQL 8.4 as `runpure-mysql`
    on `127.0.0.1:3306` (`MYSQL_PORT` overrides). The `MYSQL_*` values are read only on the
    first start; to change them, run `docker compose down -v` (which deletes the data) and
