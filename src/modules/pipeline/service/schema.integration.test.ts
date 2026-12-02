@@ -145,7 +145,11 @@ describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' },
     const abbrs = await query(`SELECT TABLE_NAME AS tbl, COLUMN_TYPE AS type, CHARACTER_SET_NAME AS cs, COLLATION_NAME AS coll FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list}) AND COLUMN_NAME = 'team_abbr'`);
     assert.equal(abbrs.length, 4);
     assert.deepEqual(abbrs.filter((row) => row.type !== team.type || row.cs !== team.cs || row.coll !== team.coll), []);
-    assert.equal(Number((await query("SELECT COUNT(*) AS n FROM team_source WHERE source_code = 'sleeper'"))[0].n), 32);
+    // the seed maps Sleeper's 32 defense codes that `team` holds (none on an empty database, as in CI)
+    const seeded = Number((await query("SELECT COUNT(*) AS n FROM team_source WHERE source_code = 'sleeper'"))[0].n);
+    assert.ok(seeded === 0 || seeded === 32, `team_source holds ${String(seeded)} Sleeper codes`);
+    const rams = await query("SELECT team_abbr FROM team_source WHERE source_code = 'sleeper' AND source_team_id = 'LAR'");
+    if (seeded > 0) assert.equal(rams[0]?.team_abbr, 'LA');
   });
 
   test('the server runs in strict SQL mode, so a value that does not fit fails instead of being cut (R46)', async () => {

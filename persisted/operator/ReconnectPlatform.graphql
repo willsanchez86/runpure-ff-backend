@@ -1,0 +1,3 @@
+mutation ReconnectPlatform($connectionId: ID!) {
+  reconnectPlatform(connectionId: $connectionId) { id status health connectedAt discovery { state lastSuccessAt error { code at } } }
+}

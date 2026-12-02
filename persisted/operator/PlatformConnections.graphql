@@ -1,0 +1,4 @@
+query PlatformConnections {
+  platformConnections { id platform sourceUserId username displayName status health connectedAt disconnectedAt
+    discovery { state maxAgeSeconds lastSuccessAt lastAttemptAt error { code at } cooldownUntil } }
+}

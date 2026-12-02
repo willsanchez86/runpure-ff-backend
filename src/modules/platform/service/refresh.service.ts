@@ -12,8 +12,10 @@ import {
   parseLeagues,
   parseMatchups,
   parseNflState,
+  parsePlayerLabels,
   parseRosters,
   parseTransactions,
+  type SleeperPlayerLabel,
   type UnmappedFields,
 } from '../sleeper/validate.js';
 import { inTransaction } from '../model/db.js';
@@ -337,6 +339,30 @@ export class RefreshService {
       const summary = await writeTransactionWeek(connection, league.id, week, normalized, mappings);
       logEvent('platform.sync', { resource: 'transactions', league: league.id, week, transactions: summary.transactions, invalidated: summary.invalidated, absent: summary.absent });
     });
+  }
+
+  private labels = new Map<string, SleeperPlayerLabel>();
+  private labelsFetchedAt = 0;
+
+  /**
+   * Display labels for unresolved IDs (spec §1): Sleeper's players map is read at most once a day, only
+   * when an ID without a label is asked for, and only the requested IDs are kept, in memory, never stored.
+   */
+  async playerLabels(sourcePlayerIds: readonly string[]): Promise<Map<string, SleeperPlayerLabel>> {
+    const missing = sourcePlayerIds.filter((playerId) => !this.labels.has(playerId));
+    if (missing.length > 0 && this.now().getTime() - this.labelsFetchedAt > 24 * HOUR) {
+      this.labelsFetchedAt = this.now().getTime();
+      try {
+        const fetched = parsePlayerLabels(await this.client.get(sleeperRequests.players()), new Set(missing));
+        for (const [playerId, label] of fetched) this.labels.set(playerId, label);
+      } catch (error) {
+        logEvent('platform.error', { resource: 'players', code: error instanceof SleeperError ? error.code : 'internal' }, 'warn');
+      }
+    }
+    return new Map(sourcePlayerIds.flatMap((playerId) => {
+      const label = this.labels.get(playerId);
+      return label ? [[playerId, label] as const] : [];
+    }));
   }
 
   /**

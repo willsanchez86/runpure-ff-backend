@@ -7,9 +7,10 @@
 --
 -- BEFORE RUNNING
 --   1. Stop the scheduler (ALTER TABLE job_run commits implicitly).
---   2. The team table must hold the current season's team codes: team_source is seeded for Sleeper's 32
---      defense codes, and its foreign key fails the seed if a code is missing. The check below lists the
---      codes the seed needs that `team` lacks; it must return no rows (spec §2.2, PI-T06).
+--   2. The team table should hold the current season's team codes: team_source is seeded for Sleeper's 32
+--      defense codes from the codes `team` holds. The check below lists the codes the seed needs that `team`
+--      lacks; it must return no rows (spec §2.2, PI-T06). On an empty database (CI, a fresh install) the
+--      seed inserts nothing: run the seed statement again after the first teams load.
 -- Adds 21 tables and one job_run kind. Deletes nothing.
 
 SET time_zone = '+00:00';
@@ -45,16 +46,19 @@ CREATE TABLE team_source (
 ) ENGINE = InnoDB;
 
 -- Sleeper's 32 current defense codes; identical to nflverse's current codes except the Rams (LAR -> LA).
--- Legacy abbreviations get no mapping (spec §2.2).
-INSERT INTO team_source (team_abbr, source_code, source_team_id) VALUES
-  ('ARI','sleeper','ARI'), ('ATL','sleeper','ATL'), ('BAL','sleeper','BAL'), ('BUF','sleeper','BUF'),
-  ('CAR','sleeper','CAR'), ('CHI','sleeper','CHI'), ('CIN','sleeper','CIN'), ('CLE','sleeper','CLE'),
-  ('DAL','sleeper','DAL'), ('DEN','sleeper','DEN'), ('DET','sleeper','DET'), ('GB','sleeper','GB'),
-  ('HOU','sleeper','HOU'), ('IND','sleeper','IND'), ('JAX','sleeper','JAX'), ('KC','sleeper','KC'),
-  ('LA','sleeper','LAR'),  ('LAC','sleeper','LAC'), ('LV','sleeper','LV'),   ('MIA','sleeper','MIA'),
-  ('MIN','sleeper','MIN'), ('NE','sleeper','NE'),   ('NO','sleeper','NO'),   ('NYG','sleeper','NYG'),
-  ('NYJ','sleeper','NYJ'), ('PHI','sleeper','PHI'), ('PIT','sleeper','PIT'), ('SEA','sleeper','SEA'),
-  ('SF','sleeper','SF'),   ('TB','sleeper','TB'),   ('TEN','sleeper','TEN'), ('WAS','sleeper','WAS');
+-- Legacy abbreviations get no mapping (spec §2.2). Only codes `team` holds are inserted (see BEFORE RUNNING 2).
+INSERT INTO team_source (team_abbr, source_code, source_team_id)
+SELECT seed.team_abbr, 'sleeper', seed.source_team_id
+  FROM (SELECT 'ARI' AS team_abbr, 'ARI' AS source_team_id UNION ALL SELECT 'ATL', 'ATL' UNION ALL SELECT 'BAL', 'BAL'
+        UNION ALL SELECT 'BUF', 'BUF' UNION ALL SELECT 'CAR', 'CAR' UNION ALL SELECT 'CHI', 'CHI' UNION ALL SELECT 'CIN', 'CIN'
+        UNION ALL SELECT 'CLE', 'CLE' UNION ALL SELECT 'DAL', 'DAL' UNION ALL SELECT 'DEN', 'DEN' UNION ALL SELECT 'DET', 'DET'
+        UNION ALL SELECT 'GB', 'GB'   UNION ALL SELECT 'HOU', 'HOU' UNION ALL SELECT 'IND', 'IND' UNION ALL SELECT 'JAX', 'JAX'
+        UNION ALL SELECT 'KC', 'KC'   UNION ALL SELECT 'LA', 'LAR'  UNION ALL SELECT 'LAC', 'LAC' UNION ALL SELECT 'LV', 'LV'
+        UNION ALL SELECT 'MIA', 'MIA' UNION ALL SELECT 'MIN', 'MIN' UNION ALL SELECT 'NE', 'NE'   UNION ALL SELECT 'NO', 'NO'
+        UNION ALL SELECT 'NYG', 'NYG' UNION ALL SELECT 'NYJ', 'NYJ' UNION ALL SELECT 'PHI', 'PHI' UNION ALL SELECT 'PIT', 'PIT'
+        UNION ALL SELECT 'SEA', 'SEA' UNION ALL SELECT 'SF', 'SF'   UNION ALL SELECT 'TB', 'TB'   UNION ALL SELECT 'TEN', 'TEN'
+        UNION ALL SELECT 'WAS', 'WAS') AS seed
+  JOIN team t ON t.team_abbr = seed.team_abbr;
 
 -- platform_user: one row per platform account (PERSIST); display name stored once (R11).
 CREATE TABLE platform_user (

@@ -1,0 +1,3 @@
+mutation DisconnectPlatform($connectionId: ID!) {
+  disconnectPlatform(connectionId: $connectionId) { id status health disconnectedAt }
+}

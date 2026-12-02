@@ -1,0 +1,6 @@
+mutation RefreshFantasyLeague($leagueId: ID!, $resources: [LeagueResource!]) {
+  refreshFantasyLeague(leagueId: $leagueId, resources: $resources) { id access
+    settings { freshness { state lastSuccessAt cooldownUntil error { code at } } }
+    rosters { freshness { state lastSuccessAt cooldownUntil error { code at } } collection }
+  }
+}

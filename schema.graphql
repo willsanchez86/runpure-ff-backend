@@ -1,3 +1,63 @@
+"""
+What the platform supports for a league, and on what basis (spec §6.4).
+"""
+type Capability {
+  basis: CapabilityBasis!
+
+  """OBSERVED only: when it was last looked for."""
+  checkedAt: String
+  name: CapabilityName!
+  state: CapabilityState!
+  verifiedAt: String
+}
+
+enum CapabilityBasis {
+  DOCUMENTED
+  OBSERVED
+}
+
+enum CapabilityName {
+  ADD_DROP
+  READ_CO_OWNERS
+  READ_LEAGUE
+  READ_MATCHUPS
+  READ_MEMBERS
+  READ_PENDING_CLAIMS
+  READ_PENDING_TRADES
+  READ_PLAYER_SCORES
+  READ_ROSTERS
+  READ_STANDINGS
+  READ_TAXI
+  READ_TRANSACTIONS
+  SET_LINEUP
+  SUBMIT_CLAIM
+  TRADE_ACTIONS
+}
+
+enum CapabilityState {
+  SUPPORTED
+  TEMPORARILY_UNAVAILABLE
+  UNKNOWN
+  UNSUPPORTED
+}
+
+type ConnectionDiscovery {
+  connection: PlatformConnection!
+  freshness: ResourceFreshness!
+}
+
+enum ConnectionHealth {
+  BROKEN
+  OK
+  OUT_OF_DATE
+  RECONNECT_NEEDED
+}
+
+enum ConnectionStatus {
+  ACTIVE
+  INACTIVE
+}
+
 """When each dataset last loaded (drives the freshness/stale UI)."""
 type DataFreshness {
   gamesLoadedAt: String
@@ -19,6 +79,65 @@ type DefStatLine implements StatLine {
   teamPlayedFor: String!
   week: Int!
   yardsAllowed: Float
+}
+
+"""
+A league reached through the viewer's own connections; nested fields use the access resolved here (spec §6.5).
+"""
+type FantasyLeague {
+  access: LeagueAccess!
+  capabilities: [Capability!]!
+  id: ID!
+  matchups(
+    """Default: the current week."""
+    week: Int
+  ): LeagueMatchupsResult!
+  members: LeagueMembersResult!
+  name: String!
+  platform: PlatformCode!
+  rosters: LeagueRostersResult!
+  season: Int!
+  settings: LeagueSettingsResult!
+  sourceLeagueId: String!
+  standings: LeagueStandingsResult!
+
+  """The platform's status, as sent."""
+  status: String!
+  transactions(
+    """Default: the current week."""
+    week: Int
+  ): LeagueTransactionsResult!
+  unresolvedPlayers: [UnresolvedPlayerRef!]!
+}
+
+type FantasyLeaguesResult {
+  """True only when every ACTIVE connection's discovery is FRESH."""
+  complete: Boolean!
+
+  """
+  Union over the viewer's connections; null when no connection has usable discovery data; [] when discovery found none.
+  """
+  data: [FantasyLeague!]
+
+  """One per viewer connection, active and inactive."""
+  discovery: [ConnectionDiscovery!]!
+  season: Int!
+}
+
+type FantasyTeam {
+  coOwners: [LeagueMember!]!
+  id: ID!
+  isViewerTeam: Boolean!
+  owner: LeagueMember
+  rosterId: Int!
+  slots: [RosterSlot!]!
+}
+
+enum FreshnessState {
+  FRESH
+  NOT_CURRENT
+  STALE
+  UNAVAILABLE
 }
 
 """One game of a season (nflverse carries no preseason rows)."""
@@ -49,6 +168,16 @@ type Game {
   totalLine: Float
   week: Int!
   windMph: Int
+}
+
+"""
+How many non-empty roster references resolved to a canonical player or team defense.
+"""
+type IdentityCoverage {
+  complete: Boolean!
+  references: Int!
+  resolved: Int!
+  unresolved: Int!
 }
 
 type IdpStatLine implements StatLine {
@@ -113,6 +242,203 @@ type KStatLine implements StatLine {
   xpMade: Float
 }
 
+enum LeagueAccess {
+  ACTIVE
+  RETAINED
+}
+
+type LeagueMatchupsResult {
+  data: [MatchupTeam!]
+  freshness: ResourceFreshness!
+  week: Int!
+}
+
+"""
+A league member; isCommissioner is Sleeper's is_owner (commissioner, not team owner).
+"""
+type LeagueMember {
+  """False once the member has left the league (kept for references)."""
+  current: Boolean!
+  displayName: String
+  isCommissioner: Boolean!
+  sourceUserId: String!
+  teamName: String
+}
+
+type LeagueMembersResult {
+  data: [LeagueMember!]
+  freshness: ResourceFreshness!
+}
+
+"""
+A platform player ID and what it resolved to; the original ID is always kept (ADR-0024).
+"""
+type LeaguePlayerRef {
+  playerId: ID
+  resolution: PlayerResolution!
+  sourcePlayerId: String!
+  teamAbbr: String
+}
+
+enum LeagueResource {
+  MATCHUPS
+  MEMBERS
+  ROSTERS
+  SETTINGS
+  STANDINGS
+  TRANSACTIONS
+}
+
+"""
+Collection completeness, identity coverage and freshness are three separate facts (spec §6.3).
+"""
+type LeagueRostersResult {
+  """
+  Null when data is null. A list the platform did not send is INCOMPLETE, never empty.
+  """
+  collection: RosterCollection
+  data: [FantasyTeam!]
+  freshness: ResourceFreshness!
+  identity: IdentityCoverage
+}
+
+"""
+League settings; every scalar null = not sent; codes as sent (meanings in the field mapping, Appendix A §A3).
+"""
+type LeagueSettings {
+  addsDisabled: Boolean
+  benchLock: Boolean
+  bestBall: Boolean
+  capacityOverride: Int
+  lastScoredWeek: Int
+  leagueAverageMatch: Int
+  leagueType: Int
+  offseasonAddsAllowed: Boolean
+  playoffs: PlayoffRules!
+
+  """Ordered roster positions, every code as sent."""
+  positions: [String!]!
+  reserve: ReserveRules!
+
+  """Every scoring key as sent."""
+  scoring: [ScoringRule!]!
+  seasonType: String
+  startWeek: Int
+  taxi: TaxiRules!
+  totalRosters: Int!
+  trades: TradeRules!
+  waivers: WaiverRules!
+}
+
+type LeagueSettingsResult {
+  """Null = unavailable."""
+  data: LeagueSettings
+  freshness: ResourceFreshness!
+}
+
+type LeagueStandingsResult {
+  data: [TeamStanding!]
+  freshness: ResourceFreshness!
+}
+
+"""
+An observed transaction; type and status are the platform's own vocabulary, as sent.
+"""
+type LeagueTransaction {
+  adds: [TransactionPlayer!]!
+  budget: [TransactionBudget!]!
+  consenterRosterIds: [Int!]!
+  createdAt: String
+  creator: LeagueMember
+  drops: [TransactionPlayer!]!
+  id: ID!
+  picks: [TransactionPick!]!
+  rosterIds: [Int!]!
+  sourceTransactionId: String!
+  status: String!
+  statusUpdatedAt: String
+  type: String!
+  waiverBid: Int
+  week: Int
+}
+
+type LeagueTransactionsResult {
+  data: [LeagueTransaction!]
+  freshness: ResourceFreshness!
+  week: Int!
+}
+
+type MatchupSlot {
+  index: Int!
+  player: LeaguePlayerRef
+
+  """The platform's points; null = not posted, never 0."""
+  sourcePoints: Float
+}
+
+type MatchupTeam {
+  bench: [MatchupSlot!]!
+  isFinal: Boolean!
+  matchupId: Int
+  opponentTeamId: ID
+  rosterId: Int!
+  sourceCustomPoints: Float
+  sourcePoints: Float
+  starters: [MatchupSlot!]!
+  teamId: ID!
+}
+
+type Mutation {
+  connectSleeper(username: String!): PlatformConnection!
+  disconnectPlatform(connectionId: ID!): PlatformConnection!
+  reconnectPlatform(connectionId: ID!): PlatformConnection!
+
+  """
+  Forced refresh; 60-second cooldown per resource; RETAINED access refreshes nothing.
+  """
+  refreshFantasyLeague(leagueId: ID!, resources: [LeagueResource!]): FantasyLeague!
+}
+
+enum PlatformCode {
+  SLEEPER
+}
+
+"""
+One of the viewer's platform links. Linking a username proves nothing about who owns that account (PI-R02).
+"""
+type PlatformConnection {
+  connectedAt: String!
+  disconnectedAt: String
+
+  """This connection's league discovery."""
+  discovery: ResourceFreshness!
+  displayName: String
+  health: ConnectionHealth!
+  id: ID!
+  platform: PlatformCode!
+  sourceUserId: String!
+  status: ConnectionStatus!
+  username: String
+}
+
+"""Why the latest platform attempt failed."""
+type PlatformError {
+  at: String!
+  code: PlatformErrorCode!
+}
+
+enum PlatformErrorCode {
+  FORBIDDEN
+  LIVE_DISABLED
+  MALFORMED_RESPONSE
+  NETWORK
+  NOT_FOUND
+  RATE_LIMITED
+  REJECTED
+  TIMEOUT
+  UPSTREAM_ERROR
+}
+
 """One NFL player (or a synthesized team-defense row)."""
 type Player {
   age: Int
@@ -152,6 +478,20 @@ type Player {
   yearsExp: Int
 }
 
+enum PlayerResolution {
+  PLAYER
+  TEAM_DEFENSE
+  UNRESOLVED
+}
+
+type PlayoffRules {
+  roundType: Int
+  seedType: Int
+  teams: Int
+  type: Int
+  weekStart: Int
+}
+
 type QbStatLine implements StatLine {
   attempts: Float
   carries: Float
@@ -178,6 +518,13 @@ type Query {
   """When each dataset the screens read was last loaded."""
   dataFreshness: DataFreshness!
 
+  """Null when absent or not reachable by the viewer."""
+  fantasyLeague(id: ID!): FantasyLeague
+  fantasyLeagues(
+    """Default: the current season."""
+    season: Int
+  ): FantasyLeaguesResult!
+
   """Every game of a season, all phases the source carries."""
   games(season: Int!): [Game!]!
 
@@ -192,6 +539,9 @@ type Query {
     """1 to 100"""
     limit: Int = 20
   ): [JobRun!]
+
+  """The viewer's platform connections, active and inactive."""
+  platformConnections: [PlatformConnection!]!
 
   """Every fantasy-relevant player for a season, plus the 32 team defenses."""
   players(season: Int!): [Player!]!
@@ -225,6 +575,66 @@ type RbStatLine implements StatLine {
   wopr: Float
 }
 
+type ReserveRules {
+  allowsCovid: Boolean
+  allowsDnr: Boolean
+  allowsDoubtful: Boolean
+  allowsNa: Boolean
+  allowsOut: Boolean
+  allowsSuspended: Boolean
+  slots: Int
+}
+
+"""
+How current one stored resource is (spec §6.2). Read-side failures are reported here, never as errors.
+"""
+type ResourceFreshness {
+  """Set while a forced refresh is refused by the 60-second cooldown."""
+  cooldownUntil: String
+
+  """Set while the latest attempt failed."""
+  error: PlatformError
+  lastAttemptAt: String
+
+  """Null = never retrieved."""
+  lastSuccessAt: String
+
+  """The resource's approved freshness limit."""
+  maxAgeSeconds: Int!
+  state: FreshnessState!
+}
+
+enum RosterCollection {
+  COMPLETE
+  INCOMPLETE
+}
+
+type RosterSlot {
+  group: SlotGroup!
+  index: Int!
+
+  """Null = empty slot."""
+  player: LeaguePlayerRef
+
+  """A starter slot's lineup position code, as sent."""
+  slotCode: String
+}
+
+"""
+One scoring rule as sent; points null = sent without a value. The frontend engine flags keys it cannot interpret (spec §8).
+"""
+type ScoringRule {
+  points: Float
+  statKey: String!
+}
+
+enum SlotGroup {
+  BENCH
+  RESERVE
+  STARTER
+  TAXI
+}
+
 """
 Shared identity of a weekly stat line; concrete type per position family.
 """
@@ -241,6 +651,13 @@ interface StatLine {
 type StatLinePage {
   items: [StatLine!]!
   nextCursor: String
+}
+
+type TaxiRules {
+  allowsVeterans: Boolean
+  deadlineWeek: Int
+  slots: Int
+  years: Int
 }
 
 """One NFL team with venue facts and the derived bye week."""
@@ -260,10 +677,78 @@ type Team {
   surface: String
 }
 
+type TeamStanding {
+  losses: Int
+  pointsAgainst: Float
+  pointsFor: Float
+  rosterId: Int!
+  teamId: ID!
+  ties: Int
+  totalMoves: Int
+  waiverBudgetUsed: Int
+  waiverPosition: Int
+  wins: Int
+}
+
+type TradeRules {
+  deadlineWeek: Int
+  disabled: Boolean
+  pickTradingAllowed: Boolean
+  reviewDays: Int
+  vetoAutoPoll: Boolean
+  vetoVotesNeeded: Int
+}
+
+type TransactionBudget {
+  amount: Int!
+  receiverRosterId: Int!
+  senderRosterId: Int!
+}
+
+type TransactionPick {
+  originalRosterId: Int!
+  ownerRosterId: Int!
+  previousOwnerRosterId: Int
+  round: Int!
+  season: Int!
+}
+
+type TransactionPlayer {
+  player: LeaguePlayerRef!
+  rosterId: Int!
+}
+
+"""
+A platform player ID with no canonical mapping; the label comes from the platform and is never stored.
+"""
+type UnresolvedPlayerRef {
+  name: String
+  position: String
+  seenIn: [LeagueResource!]!
+  sourcePlayerId: String!
+}
+
 """The signed-in account."""
 type User {
   id: ID
   isOperator: Boolean
+}
+
+"""
+Waiver settings as sent; codes and fields marked unverified in the field mapping are not presented as fact.
+"""
+type WaiverRules {
+  bidMin: Int
+  budget: Int
+  clearDays: Int
+  daily: Boolean
+
+  """Packed code, encoding unverified."""
+  dailyDaysCode: Int
+  dailyHour: Int
+  dailyLastRan: Int
+  dayOfWeek: Int
+  type: Int
 }
 
 type WrTeStatLine implements StatLine {
