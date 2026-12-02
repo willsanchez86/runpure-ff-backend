@@ -1,6 +1,7 @@
 /**
- * Schema check: the database built from sql/0001-0017 has the structure the decisions require
- * (ADR-0022 to ADR-0029; schema principles review R1, R3, R23, R42, R44) and every column the
+ * Schema check: the database built from sql/0001-0018 has the structure the decisions require
+ * (ADR-0022 to ADR-0029, ADR-0031, ADR-0038; schema principles review R1, R3, R9, R23, R40, R42, R44, R46;
+ * platform integration spec §2 and §10 task 3) and every column the
  * dataset registry writes exists. Gated on TEST_DATABASE_URL, like the load integration tests.
  */
 import test, { after, before, describe } from 'node:test';
@@ -11,10 +12,17 @@ import { getPool, closePool } from '../../../db/pool.js';
 
 const url = process.env.TEST_DATABASE_URL;
 
+/** The 21 platform tables of migration 0018 (platform integration spec §2.2). */
+const PLATFORM_TABLES = ['team_source', 'platform_user', 'platform_connection', 'platform_nfl_state', 'fantasy_league',
+  'platform_user_league', 'fantasy_league_scoring_rule', 'fantasy_league_position', 'fantasy_league_member', 'fantasy_team',
+  'fantasy_team_co_owner', 'fantasy_roster_slot', 'fantasy_matchup_team', 'fantasy_matchup_slot', 'fantasy_transaction',
+  'fantasy_transaction_roster', 'fantasy_transaction_player', 'fantasy_transaction_pick', 'fantasy_transaction_budget',
+  'fantasy_league_sync', 'fantasy_league_capability'];
+
 /** Every table of the schema, including the pipeline tables and users. */
 const ALL_TABLES = ['team', 'player', 'game', 'player_week_stat', 'team_week_stat', 'roster', 'injury_report',
   'snap_count', 'depth_chart', 'play', 'source', 'player_source', 'game_source', 'stadium', 'position_group',
-  'position', 'roster_status', 'ingest_ledger', 'job_run', 'users'];
+  'position', 'roster_status', 'ingest_ledger', 'job_run', 'users', ...PLATFORM_TABLES];
 
 /** Foreign keys the decisions require, as `table.column -> parent.column` (composite keys joined by `+`). */
 const REQUIRED_FOREIGN_KEYS = [
@@ -30,6 +38,22 @@ const REQUIRED_FOREIGN_KEYS = [
   'play.half_sack_2_player_id -> player.gsis_id', 'play.posteam -> team.team_abbr',
   'player.status -> roster_status.status', 'player_source.gsis_id -> player.gsis_id', 'player_source.source_code -> source.source_code',
   'game_source.game_id -> game.game_id', 'game_source.source_code -> source.source_code',
+  // platform tables: composite keys prove a child belongs to the same league and platform (R5, R8)
+  'team_source.team_abbr -> team.team_abbr', 'platform_connection.user_id -> users.id',
+  'platform_connection.source_code+source_user_id -> platform_user.source_code+source_user_id',
+  'platform_user_league.league_id+source_code -> fantasy_league.id+source_code',
+  'fantasy_league_member.league_id+source_code -> fantasy_league.id+source_code',
+  'fantasy_league_member.source_code+source_user_id -> platform_user.source_code+source_user_id',
+  'fantasy_team.league_id+owner_source_user_id -> fantasy_league_member.league_id+source_user_id',
+  'fantasy_team_co_owner.league_id+roster_id -> fantasy_team.league_id+roster_id',
+  'fantasy_team_co_owner.league_id+source_user_id -> fantasy_league_member.league_id+source_user_id',
+  'fantasy_roster_slot.league_id+roster_id -> fantasy_team.league_id+roster_id',
+  'fantasy_roster_slot.gsis_id -> player.gsis_id', 'fantasy_roster_slot.team_abbr -> team.team_abbr',
+  'fantasy_matchup_slot.league_id+week+roster_id -> fantasy_matchup_team.league_id+week+roster_id',
+  'fantasy_transaction.league_id+creator_source_user_id -> fantasy_league_member.league_id+source_user_id',
+  'fantasy_transaction_player.league_id+source_transaction_id -> fantasy_transaction.league_id+source_transaction_id',
+  'fantasy_transaction_pick.league_id+previous_owner_roster_id -> fantasy_team.league_id+roster_id',
+  'fantasy_transaction_budget.league_id+receiver_roster_id -> fantasy_team.league_id+roster_id',
 ];
 
 describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' }, () => {
@@ -66,7 +90,7 @@ describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' },
     );
     const present = new Set(rows.map((row) => `${row.child}.${row.child_columns} -> ${row.parent}.${row.parent_columns}`));
     assert.deepEqual(REQUIRED_FOREIGN_KEYS.filter((key) => !present.has(key)), []);
-    assert.equal(rows.length, 86);
+    assert.equal(rows.length, 127); // 86 before migration 0018, which adds 41
     assert.deepEqual(rows.filter((row) => /_ibfk_\d+$/.test(row.name)).map((row) => row.name), []);
     // All 48 player columns of play point at player (26 single-role, 22 numbered slots: ADR-0027).
     assert.equal(rows.filter((row) => row.child === 'play' && row.parent === 'player').length, 48);
@@ -97,7 +121,36 @@ describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' },
   test('the provider list is seeded and job_run accepts the reconcile kind (ADR-0023, ADR-0028)', async () => {
     assert.equal(Number((await query('SELECT COUNT(*) AS n FROM source'))[0].n), 17);
     const kind = (await query("SELECT COLUMN_TYPE AS type FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'job_run' AND COLUMN_NAME = 'kind'"))[0].type;
-    assert.equal(kind, "enum('ingest','backfill','reconcile')");
+    assert.equal(kind, "enum('ingest','backfill','reconcile','platform_sync')");
+    const nullable = (await query("SELECT IS_NULLABLE AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'job_run' AND COLUMN_NAME = 'kind'"))[0].n;
+    assert.equal(nullable, 'NO', 'job_run.kind stays NOT NULL (platform spec §12.1 D1)');
+  });
+
+  test('platform tables: constraints named for their table; no JSON; IDs and team codes typed alike (R9, R34, R40, R44)', async () => {
+    const list = PLATFORM_TABLES.map((table) => `'${table}'`).join(', ');
+    const constraints = await query(`SELECT TABLE_NAME AS tbl, CONSTRAINT_NAME AS name, CONSTRAINT_TYPE AS type FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list})`);
+    const prefixes: Record<string, string> = { 'FOREIGN KEY': 'fk', UNIQUE: 'uq', CHECK: 'ck' };
+    const misnamed = constraints.filter((row) => row.type !== 'PRIMARY KEY' && !String(row.name).startsWith(`${prefixes[String(row.type)]}_${String(row.tbl)}_`));
+    assert.deepEqual(misnamed, []);
+    // a plain index is ix_<table>_...; the engine names a foreign key's own index after its constraint
+    const indexes = await query(`SELECT DISTINCT TABLE_NAME AS tbl, INDEX_NAME AS name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list}) AND INDEX_NAME <> 'PRIMARY'`);
+    assert.deepEqual(indexes.filter((row) => !new RegExp(`^(ix|uq|fk)_${String(row.tbl)}_`).test(String(row.name))), []);
+    assert.deepEqual(await query(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list}) AND DATA_TYPE = 'json'`), []);
+    // provider identifiers: VARCHAR(64) ascii_bin, the length of player_source.source_player_id (R34)
+    const ids = await query(`SELECT TABLE_NAME AS tbl, COLUMN_NAME AS col, COLUMN_TYPE AS type, CHARACTER_SET_NAME AS cs, COLLATION_NAME AS coll FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list}) AND COLUMN_NAME REGEXP '(^|_)source_[a-z_]*id$'`);
+    assert.ok(ids.length >= 20, `found ${String(ids.length)} provider ID columns`);
+    assert.deepEqual(ids.filter((row) => row.type !== 'varchar(64)' || row.cs !== 'ascii' || row.coll !== 'ascii_bin'), []);
+    // team_abbr columns match team.team_abbr exactly (R40)
+    const team = (await query("SELECT COLUMN_TYPE AS type, CHARACTER_SET_NAME AS cs, COLLATION_NAME AS coll FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team' AND COLUMN_NAME = 'team_abbr'"))[0];
+    const abbrs = await query(`SELECT TABLE_NAME AS tbl, COLUMN_TYPE AS type, CHARACTER_SET_NAME AS cs, COLLATION_NAME AS coll FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list}) AND COLUMN_NAME = 'team_abbr'`);
+    assert.equal(abbrs.length, 4);
+    assert.deepEqual(abbrs.filter((row) => row.type !== team.type || row.cs !== team.cs || row.coll !== team.coll), []);
+    assert.equal(Number((await query("SELECT COUNT(*) AS n FROM team_source WHERE source_code = 'sleeper'"))[0].n), 32);
+  });
+
+  test('the server runs in strict SQL mode, so a value that does not fit fails instead of being cut (R46)', async () => {
+    const mode = String((await query('SELECT @@GLOBAL.sql_mode AS mode'))[0].mode);
+    assert.ok(/STRICT_TRANS_TABLES|STRICT_ALL_TABLES/.test(mode), mode);
   });
 
   test('every pooled application connection runs in UTC (ADR-0029)', async () => {
