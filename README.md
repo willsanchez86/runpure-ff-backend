@@ -67,7 +67,8 @@ is set, and never touch your development data:
 - **Auth:** every request needs a valid Firebase ID token (`Authorization: Bearer <token>`);
   otherwise 401 (ADR-0015). Any verified sign-in can call `signIn`, which creates the account on
   the first one and records the login (ADR-0040, ADR-0041). Everything else needs an account in
-  the `users` table; otherwise 403 with the code `ACCOUNT_REQUIRED`.
+  the `users` table; otherwise 403 with the code `ACCOUNT_REQUIRED`. If the server can't check a
+  token (key file, project ID or Google's keys), it answers 500, not 401.
 - **CORS and rate limiting:** CORS allows only `FRONTEND_ORIGIN`, and requests are
   rate-limited per client IP.
 - **Trusted documents only:** only documents in `persisted/` run. `GRAPHQL_ALLOW_ARBITRARY=true`

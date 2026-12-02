@@ -6,6 +6,7 @@ import { env } from '../config/env.js';
 import { getPool } from '../db/pool.js';
 import { logEvent } from '../lib/log.js';
 import { findUser, LOCAL_DEV_USER, type AppUser, type Identity } from '../modules/account/model/user.model.js';
+import { isBadToken } from './token-error.js';
 
 declare global {
   namespace Express {
@@ -22,7 +23,7 @@ declare global {
 export interface AuthDeps {
   /** Local development only: skip the token check (env.ts refuses it in production). */
   authDisabled: boolean;
-  /** Rejects when the token is invalid or expired. */
+  /** Rejects when the token is invalid or expired, or when it can't be checked (isBadToken tells which). */
   verifyToken: (token: string) => Promise<Identity>;
   /** Undefined when the uid has no account. */
   findAccount: (uid: string) => Promise<AppUser | undefined>;
@@ -41,8 +42,9 @@ const defaults: AuthDeps = {
 };
 
 /**
- * Verifies the token, then looks up the account. No valid token: 401. Lookup failed: 500. No account: the
- * request goes on with no `user`, and the account gate allows only signIn (src/graphql/account-gate.ts).
+ * Verifies the token, then looks up the account. No valid token: 401. The check itself or the lookup
+ * failed: 500. No account: the request goes on with no `user`, and the account gate allows only signIn
+ * (src/graphql/account-gate.ts).
  */
 export function createAuthenticate(deps: AuthDeps = defaults): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -60,8 +62,14 @@ export function createAuthenticate(deps: AuthDeps = defaults): RequestHandler {
     }
     try {
       req.identity = await deps.verifyToken(match[1]);
-    } catch {
-      res.status(401).json({ error: 'invalid token' });
+    } catch (error) {
+      if (isBadToken(error, match[1])) {
+        res.status(401).json({ error: 'invalid token' });
+        return;
+      }
+      // our fault (credentials, project, key download): log only the code, never the message
+      logEvent('auth.verify_failed', { code: (error as { code?: string } | undefined)?.code ?? null }, 'error');
+      res.status(500).json({ error: 'internal error' });
       return;
     }
     try {
