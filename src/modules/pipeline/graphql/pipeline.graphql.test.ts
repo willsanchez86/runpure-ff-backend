@@ -15,7 +15,7 @@ const testUrl = process.env.TEST_DATABASE_URL;
 const onTestDb = Boolean(testUrl) && process.env.DATABASE_URL === testUrl;
 
 const QUERY = '{ pipelineRuns(limit: 5) { id outcome } ingestLedger { dataset season } }';
-const context = (isOperator: boolean): unknown => ({ user: { id: 1, firebaseUid: 'test', isOperator } });
+const context = (isOperator: boolean): unknown => ({ user: { id: 'test', isOperator } });
 
 describe('operator GraphQL fields', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABASE_URL (runpure_test) to run' }, () => {
   before(async () => {

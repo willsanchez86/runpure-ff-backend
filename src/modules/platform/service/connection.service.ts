@@ -3,6 +3,7 @@
  * carries the generation guard. Linking a username proves nothing about who owns it (PI-R02). */
 import type { Pool } from 'mysql2/promise';
 import { logEvent } from '../../../lib/log.js';
+import { LOCAL_DEV_USER } from '../../../middleware/auth.js';
 import type { AppUser } from '../../account/model/user.model.js';
 import { SleeperError, sleeperRequests, type SleeperClient } from '../sleeper/client.js';
 import { parseUser } from '../sleeper/validate.js';
@@ -52,13 +53,13 @@ export const CONNECT_COOLDOWN_MS = 60_000;
 
 /** Last connectSleeper attempt per account. Checked and set synchronously, so concurrent requests in this
  * process can't both pass; entries older than the cooldown are dropped as the map is used. */
-const connectAttempts = new Map<number, number>();
+const connectAttempts = new Map<string, number>();
 
 /**
  * Claims the account's connect attempt, or throws CONNECT_COOLDOWN. Synchronous (no await between the check
  * and the set), so two concurrent requests can't both pass. Every attempt counts, whatever its outcome.
  */
-function claimConnectAttempt(userId: number, nowMs: number): void {
+function claimConnectAttempt(userId: string, nowMs: number): void {
   for (const [account, at] of connectAttempts) if (nowMs - at >= CONNECT_COOLDOWN_MS) connectAttempts.delete(account);
   const last = connectAttempts.get(userId);
   if (last !== undefined) {
@@ -84,9 +85,9 @@ export interface ConnectionDeps {
   now?: () => Date;
 }
 
-/** The dev bypass user (AUTH_MODE=disabled) has id 0 and no users row, so it can't connect (spec §5.6). */
+/** The dev bypass user (AUTH_MODE=disabled) has no users row, so it can't connect (spec §5.6). */
 function requireAccount(user: AppUser): void {
-  if (user.id === 0) throw new PlatformMutationError('ACCOUNT_REQUIRED', 'connecting a platform needs a signed-in account');
+  if (user.id === LOCAL_DEV_USER.id) throw new PlatformMutationError('ACCOUNT_REQUIRED', 'connecting a platform needs a signed-in account');
 }
 
 /** Reads a Sleeper user, turning a platform failure into PLATFORM_ERROR. */

@@ -223,21 +223,21 @@ export async function reconcileUserLeagues(
   if (listedLeagueIds.length > 0) {
     await upsertRows(
       connection,
-      'platform_user_league',
+      'user_leagues',
       ['source_code', 'source_user_id', 'league_id', 'left_at'],
       ['left_at'],
       listedLeagueIds.map((leagueId) => [sourceCode, sourceUserId, leagueId, null]),
     );
   }
   const [stale] = await connection.query<LinkRow[]>(
-    `SELECT pul.league_id FROM platform_user_league pul JOIN fantasy_league fl ON fl.id = pul.league_id
+    `SELECT pul.league_id FROM user_leagues pul JOIN fantasy_league fl ON fl.id = pul.league_id
       WHERE pul.source_code = ? AND pul.source_user_id = ? AND fl.season = ? AND pul.left_at IS NULL`,
     [sourceCode, sourceUserId, season],
   );
   const listed = new Set(listedLeagueIds);
   const departed = stale.map((row) => Number(row.league_id)).filter((leagueId) => !listed.has(leagueId));
   if (departed.length > 0) {
-    await connection.query('UPDATE platform_user_league SET left_at = ? WHERE source_code = ? AND source_user_id = ? AND league_id IN (?)', [
+    await connection.query('UPDATE user_leagues SET left_at = ? WHERE source_code = ? AND source_user_id = ? AND league_id IN (?)', [
       at,
       sourceCode,
       sourceUserId,

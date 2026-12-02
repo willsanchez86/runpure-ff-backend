@@ -80,7 +80,7 @@ test('capabilities: UNKNOWN before the first attempt and before observation; doc
 });
 
 const connection = (overrides: Partial<ConnectionRecord>): ConnectionRecord => ({
-  id: 1, userId: 1, sourceCode: 'sleeper', sourceUserId: 'u', status: 'active', generation: 1, connectedAt: at(100), disconnectedAt: null,
+  id: 1, userId: 'a', sourceCode: 'sleeper', sourceUserId: 'u', status: 'active', generation: 1, connectedAt: at(100), disconnectedAt: null,
   syncAttemptAt: at(1), syncSuccessAt: at(1), syncErrorAt: null, syncErrorCode: null, syncSeason: 2026, username: 'x', displayName: null,
   ...overrides,
 });

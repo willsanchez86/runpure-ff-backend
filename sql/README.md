@@ -37,3 +37,7 @@ adds the foreign key `player.status -> roster_status.status` (owner, 2026-11-29)
 already holds players: run `0016`, deploy the backend, load the dictionary
 (`npm run ingest -- --dataset roster_status`), then run `0017`. A players.csv code the dictionary
 doesn't define then fails the players load until nflverse adds it.
+
+`0018_platform_connections.sql` adds the platform tables. `0019_accounts.sql` makes the Firebase uid the
+account ID, renames two platform tables and adds `user_logins` (ADR-0041 to ADR-0043). The old code can't
+run on the new tables: stop the backend, take a backup, run `0019`, then start the new backend.

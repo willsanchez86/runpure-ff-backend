@@ -13,8 +13,8 @@ import { getPool, closePool } from '../../../db/pool.js';
 const url = process.env.TEST_DATABASE_URL;
 
 /** The 21 platform tables of migration 0018 (platform integration spec §2.2). */
-const PLATFORM_TABLES = ['team_source', 'platform_user', 'platform_connection', 'platform_nfl_state', 'fantasy_league',
-  'platform_user_league', 'fantasy_league_scoring_rule', 'fantasy_league_position', 'fantasy_league_member', 'fantasy_team',
+const PLATFORM_TABLES = ['team_source', 'platform_user', 'user_platforms', 'platform_nfl_state', 'fantasy_league',
+  'user_leagues', 'fantasy_league_scoring_rule', 'fantasy_league_position', 'fantasy_league_member', 'fantasy_team',
   'fantasy_team_co_owner', 'fantasy_roster_slot', 'fantasy_matchup_team', 'fantasy_matchup_slot', 'fantasy_transaction',
   'fantasy_transaction_roster', 'fantasy_transaction_player', 'fantasy_transaction_pick', 'fantasy_transaction_budget',
   'fantasy_league_sync', 'fantasy_league_capability'];
@@ -22,7 +22,7 @@ const PLATFORM_TABLES = ['team_source', 'platform_user', 'platform_connection', 
 /** Every table of the schema, including the pipeline tables and users. */
 const ALL_TABLES = ['team', 'player', 'game', 'player_week_stat', 'team_week_stat', 'roster', 'injury_report',
   'snap_count', 'depth_chart', 'play', 'source', 'player_source', 'game_source', 'stadium', 'position_group',
-  'position', 'roster_status', 'ingest_ledger', 'job_run', 'users', ...PLATFORM_TABLES];
+  'position', 'roster_status', 'ingest_ledger', 'job_run', 'users', 'user_logins', ...PLATFORM_TABLES];
 
 /** Foreign keys the decisions require, as `table.column -> parent.column` (composite keys joined by `+`). */
 const REQUIRED_FOREIGN_KEYS = [
@@ -39,9 +39,9 @@ const REQUIRED_FOREIGN_KEYS = [
   'player.status -> roster_status.status', 'player_source.gsis_id -> player.gsis_id', 'player_source.source_code -> source.source_code',
   'game_source.game_id -> game.game_id', 'game_source.source_code -> source.source_code',
   // platform tables: composite keys prove a child belongs to the same league and platform (R5, R8)
-  'team_source.team_abbr -> team.team_abbr', 'platform_connection.user_id -> users.id',
-  'platform_connection.source_code+source_user_id -> platform_user.source_code+source_user_id',
-  'platform_user_league.league_id+source_code -> fantasy_league.id+source_code',
+  'team_source.team_abbr -> team.team_abbr', 'user_platforms.user_id -> users.user_id', 'user_logins.user_id -> users.user_id',
+  'user_platforms.source_code+source_user_id -> platform_user.source_code+source_user_id',
+  'user_leagues.league_id+source_code -> fantasy_league.id+source_code',
   'fantasy_league_member.league_id+source_code -> fantasy_league.id+source_code',
   'fantasy_league_member.source_code+source_user_id -> platform_user.source_code+source_user_id',
   'fantasy_team.league_id+owner_source_user_id -> fantasy_league_member.league_id+source_user_id',
@@ -90,7 +90,7 @@ describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' },
     );
     const present = new Set(rows.map((row) => `${row.child}.${row.child_columns} -> ${row.parent}.${row.parent_columns}`));
     assert.deepEqual(REQUIRED_FOREIGN_KEYS.filter((key) => !present.has(key)), []);
-    assert.equal(rows.length, 127); // 86 before migration 0018, which adds 41
+    assert.equal(rows.length, 128); // 86 before 0018, which adds 41; 0019 adds user_logins -> users
     assert.deepEqual(rows.filter((row) => /_ibfk_\d+$/.test(row.name)).map((row) => row.name), []);
     // All 48 player columns of play point at player (26 single-role, 22 numbered slots: ADR-0027).
     assert.equal(rows.filter((row) => row.child === 'play' && row.parent === 'player').length, 48);
