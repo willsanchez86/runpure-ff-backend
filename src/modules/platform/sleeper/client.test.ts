@@ -89,8 +89,8 @@ test('two 5xx in a row fail UPSTREAM_ERROR after exactly one retry', async () =>
   assert.equal(run.calls(), 2);
 });
 
-test('400, 401, 403 and 404 are never retried', async () => {
-  for (const [status, code] of [[400, 'REJECTED'], [401, 'REJECTED'], [403, 'REJECTED'], [404, 'NOT_FOUND']] as const) {
+test('400, 401, 403 and 404 are never retried; 401 and 403 are FORBIDDEN', async () => {
+  for (const [status, code] of [[400, 'REJECTED'], [401, 'FORBIDDEN'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND']] as const) {
     const run = harness([() => Promise.resolve(reply(status))]);
     await rejectsWith(run.client.get(sleeperRequests.league('9')), code);
     assert.equal(run.calls(), 1);

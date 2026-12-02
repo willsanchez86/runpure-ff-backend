@@ -13,6 +13,7 @@ export type SleeperErrorCode =
   | 'UPSTREAM_ERROR'
   | 'RATE_LIMITED'
   | 'NOT_FOUND'
+  | 'FORBIDDEN'
   | 'REJECTED'
   | 'MALFORMED_RESPONSE'
   | 'LIVE_DISABLED';
@@ -77,7 +78,8 @@ export interface SleeperClientOptions {
 }
 
 const BASE_URL = 'https://api.sleeper.app/v1';
-const SEGMENT = /^[A-Za-z0-9_]{1,40}$/;
+/** One path segment: a username (1–32) or a Sleeper ID (1–64, Appendix A rule 6), or a season or week. */
+const SEGMENT = /^[A-Za-z0-9_]{1,64}$/;
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504]);
 
 /** One path segment from caller input; anything else is refused before a request is made. */
@@ -301,6 +303,8 @@ export class SleeperClient {
         }
         if (result.status >= 500) throw new SleeperError('UPSTREAM_ERROR', `Sleeper returned ${String(result.status)}`, result.status);
         if (result.status === 404) throw new SleeperError('NOT_FOUND', 'Sleeper returned 404', 404);
+        // 401 and 403: the platform refused access (spec §4, §6.2)
+        if (result.status === 401 || result.status === 403) throw new SleeperError('FORBIDDEN', `Sleeper returned ${String(result.status)}`, result.status);
         throw new SleeperError('REJECTED', `Sleeper returned ${String(result.status)}`, result.status);
       } catch (error) {
         const failure = error instanceof SleeperError ? error : new SleeperError('NETWORK', 'unexpected failure');
