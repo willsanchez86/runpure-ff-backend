@@ -40,9 +40,19 @@ export async function firstImport(pool: Pool, refresh: RefreshService, connectio
     await refresh.ensureFresh(leagueId, 'transactions', currentWeek);
     if (currentWeek > 1) await refresh.ensureFresh(leagueId, 'transactions', currentWeek - 1);
   }
-  void backgroundHistory(pool, refresh, leagueIds, currentWeek)
+  const background = backgroundHistory(pool, refresh, leagueIds, currentWeek)
     .then(() => logEvent('platform.sync', { job: 'history_import', connection: connection.id, leagues: leagueIds.length, outcome: 'ok' }))
-    .catch((error: unknown) => logEvent('platform.error', { job: 'history_import', connection: connection.id, message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }, 'error'));
+    .catch((error: unknown) => logEvent('platform.error', { job: 'history_import', connection: connection.id, message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }, 'error'))
+    .finally(() => pendingImports.delete(background));
+  pendingImports.add(background);
+}
+
+/** Background history imports still running (never awaited by requests). */
+const pendingImports = new Set<Promise<void>>();
+
+/** Resolves once every background history import has finished (shutdown and tests). */
+export async function settleBackgroundImports(): Promise<void> {
+  while (pendingImports.size > 0) await Promise.allSettled([...pendingImports]);
 }
 
 /** Earlier weeks' matchups and every week's transactions, oldest first (spec §5.4). */

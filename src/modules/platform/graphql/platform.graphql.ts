@@ -51,7 +51,8 @@ function memo<T>(ctx: GraphQLContext, key: string, load: () => Promise<T>): Prom
 /** The read models' dependencies. */
 function deps(): ViewDeps {
   const services = platformServices();
-  return { pool: services.pool, refresh: services.refresh, now: () => new Date() };
+  // the services' clock, so freshness is judged on the same clock the refresh recorded
+  return { pool: services.pool, refresh: services.refresh, now: services.now ?? (() => new Date()) };
 }
 
 /** ISO-8601 UTC, as DataFreshness and JobRun already serve timestamps. */

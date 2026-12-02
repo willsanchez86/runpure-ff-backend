@@ -14,6 +14,7 @@ import { SleeperClient, type TransportResponse } from './sleeper/client.js';
 import { RefreshService } from './service/refresh.service.js';
 import { setPlatformServices } from './service/platform.services.js';
 import { connectSleeper, disconnectPlatform } from './service/connection.service.js';
+import { settleBackgroundImports } from './service/import.service.js';
 import { findConnectionsForUser, recordDiscovery } from './model/connection.model.js';
 import { schema } from '../../graphql/schema.js';
 import type { AppUser } from '../account/model/user.model.js';
@@ -149,6 +150,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
   });
 
   beforeEach(async () => {
+    await settleBackgroundImports();
     const leagues = (await rows('SELECT id FROM fantasy_league WHERE source_league_id LIKE ?', ['zy\\_%'])).map((row) => Number(row.id));
     if (leagues.length > 0) for (const table of PLATFORM_TABLES) await pool.query(`DELETE FROM ${table} WHERE league_id IN (?)`, [leagues]);
     await pool.query("DELETE FROM platform_user_league WHERE source_user_id LIKE 'zy\\_%'");
@@ -162,6 +164,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
   });
 
   after(async () => {
+    await settleBackgroundImports();
     setPlatformServices(undefined);
     await removeRows();
     await pool.end();

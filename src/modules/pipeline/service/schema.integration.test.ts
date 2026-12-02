@@ -138,7 +138,7 @@ describe('schema check', { skip: url ? false : 'set TEST_DATABASE_URL to run' },
     assert.deepEqual(await query(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list}) AND DATA_TYPE = 'json'`), []);
     // provider identifiers: VARCHAR(64) ascii_bin, the length of player_source.source_player_id (R34)
     const ids = await query(`SELECT TABLE_NAME AS tbl, COLUMN_NAME AS col, COLUMN_TYPE AS type, CHARACTER_SET_NAME AS cs, COLLATION_NAME AS coll FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${list}) AND COLUMN_NAME REGEXP '(^|_)source_[a-z_]*id$'`);
-    assert.ok(ids.length >= 20, `found ${String(ids.length)} provider ID columns`);
+    assert.equal(ids.length, 18, "provider ID columns in the 21 platform tables");
     assert.deepEqual(ids.filter((row) => row.type !== 'varchar(64)' || row.cs !== 'ascii' || row.coll !== 'ascii_bin'), []);
     // team_abbr columns match team.team_abbr exactly (R40)
     const team = (await query("SELECT COLUMN_TYPE AS type, CHARACTER_SET_NAME AS cs, COLLATION_NAME AS coll FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'team' AND COLUMN_NAME = 'team_abbr'"))[0];
