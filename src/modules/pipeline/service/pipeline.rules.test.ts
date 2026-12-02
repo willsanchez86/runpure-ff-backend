@@ -149,6 +149,8 @@ test('the scheduler runs the daily ingest and the quarterly reconciliation (ADR-
   const reconcile = jobs.find((job) => job.name === 'reconcile')!;
   // 07:30 on day 1 of January, April, July and October: after the 06:00 run.
   assert.equal(reconcile.expression, '30 7 1 1,4,7,10 *');
+  // platform history: daily at 06:30, after the ingest (platform spec §5.5)
+  assert.equal(jobs.find((job) => job.name === 'platform_history')?.expression, '30 6 * * *');
 });
 
 test('source check: no table locks, named locks or disabled foreign-key checks (R30, R48, ADR-0006)', () => {
@@ -157,16 +159,18 @@ test('source check: no table locks, named locks or disabled foreign-key checks (
   }
 });
 
-test('source check: no INSERT IGNORE; mapping tables are never upserted by ON DUPLICATE KEY (R32)', () => {
+test('source check: no INSERT IGNORE; tables with a second unique key are never upserted by ON DUPLICATE KEY (R32)', () => {
   for (const { path, text } of sourceFiles()) {
     assert.ok(!/INSERT\s+IGNORE/i.test(text), path);
     assert.ok(!/INSERT INTO (player_source|game_source)[^;`]*ON DUPLICATE KEY/is.test(text), path);
+    // platform spec §2.3: written by explicit insert and update (owner, 2026-12-01)
+    assert.ok(!/INSERT INTO (fantasy_league|platform_connection|team_source)\b[^;`]*ON DUPLICATE KEY/is.test(text), path);
   }
 });
 
-test('source check: only the reconciliation deletes rows; the load path has no DELETE (ADR-0028)', () => {
+test('source check: deletes only in the reconciliation and the platform cache removal (ADR-0028, ADR-0038)', () => {
   const deleting = sourceFiles()
     .filter(({ text }) => /\bDELETE\b[^'"`\n]*\bFROM\b/i.test(text))
     .map(({ path }) => path.replaceAll('\\', '/').split('/src/')[1]);
-  assert.deepEqual(deleting, ['modules/pipeline/service/reconcile.service.ts']);
+  assert.deepEqual(deleting.sort(), ['modules/pipeline/service/reconcile.service.ts', 'modules/platform/model/removal.model.ts']);
 });

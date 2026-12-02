@@ -53,6 +53,8 @@ export const env = {
   /** Sleeper live calls (owner decision D-018; planning spec ff-platform-integration-spec §4). Off unless
    * SLEEPER_LIVE_ENABLED=true, which the owner sets only after recording Sleeper's permission. */
   sleeperLiveEnabled: process.env.SLEEPER_LIVE_ENABLED === 'true',
+  /** Daily platform history synchronization (planning spec ff-platform-integration-spec §5.5): 06:30, after the ingest. */
+  platformHistoryCron: process.env.PLATFORM_HISTORY_CRON ?? '30 6 * * *',
 
   currentSeasonOverride: process.env.CURRENT_SEASON ? num('CURRENT_SEASON', 0) : undefined,
   historyStartSeason: num('HISTORY_START_SEASON', 2022),
