@@ -164,7 +164,7 @@ test('source check: no INSERT IGNORE; tables with a second unique key are never 
     assert.ok(!/INSERT\s+IGNORE/i.test(text), path);
     assert.ok(!/INSERT INTO (player_source|game_source)[^;`]*ON DUPLICATE KEY/is.test(text), path);
     // platform spec §2.3: written by explicit insert and update (owner, 2026-12-01)
-    assert.ok(!/INSERT INTO (fantasy_league|platform_connection|team_source)\b[^;`]*ON DUPLICATE KEY/is.test(text), path);
+    assert.ok(!/INSERT INTO (fantasy_league|user_platforms|user_logins|team_source)\b[^;`]*ON DUPLICATE KEY/is.test(text), path);
   }
 });
 

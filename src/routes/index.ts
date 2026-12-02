@@ -4,7 +4,7 @@ import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
 import { env } from '../config/env.js';
 import { createGraphQLServer } from '../graphql/server.js';
-import { requireUser } from '../middleware/auth.js';
+import { createAuthenticate } from '../middleware/auth.js';
 import { healthRoutes } from '../modules/health/routes/health.routes.js';
 
 /** Mounts /health and the GraphQL endpoint on the app. */
@@ -23,7 +23,7 @@ export function mountRoutes(app: Express): void {
     yoga.graphqlEndpoint,
     cors({ origin: env.frontendOrigin }),
     rateLimit({ windowMs: 60_000, limit: env.rateLimitPerMinute }),
-    requireUser,
+    createAuthenticate(),
     graphql,
   );
 }

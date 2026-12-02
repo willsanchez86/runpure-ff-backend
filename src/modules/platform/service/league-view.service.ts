@@ -42,7 +42,7 @@ import { FRESHNESS_LIMITS_MS, freshnessLimitMs, isFresh, type RefreshService } f
 export interface LeagueView {
   league: LeagueRecord;
   access: Exclude<LeagueAccess, 'NONE'>;
-  viewerUserId: number;
+  viewerUserId: string;
 }
 
 /** Shared dependencies of the read models. */
@@ -53,7 +53,7 @@ export interface ViewDeps {
 }
 
 /** Resolves the viewer's access to a league; undefined when absent or unreachable (reads as not found). */
-export async function viewLeague(deps: ViewDeps, userId: number, leagueId: number): Promise<LeagueView | undefined> {
+export async function viewLeague(deps: ViewDeps, userId: string, leagueId: number): Promise<LeagueView | undefined> {
   const links = await readLinksForUser(deps.pool, userId, { leagueId });
   const access = accessFromLinks(links);
   if (access === 'NONE') return undefined;
@@ -105,8 +105,8 @@ export interface TeamView {
 }
 
 /** The viewer's platform user IDs through ACTIVE connections only, for isViewerTeam (spec §6.5; owner, 2026-12-01). */
-async function viewerSourceUserIds(deps: ViewDeps, userId: number): Promise<Set<string>> {
-  const [rows] = await deps.pool.query<RowDataPacket[]>("SELECT source_user_id FROM platform_connection WHERE user_id = ? AND status = 'active'", [userId]);
+async function viewerSourceUserIds(deps: ViewDeps, userId: string): Promise<Set<string>> {
+  const [rows] = await deps.pool.query<RowDataPacket[]>("SELECT source_user_id FROM user_platforms WHERE user_id = ? AND status = 'active'", [userId]);
   return new Set(rows.map((row) => String(row.source_user_id)));
 }
 

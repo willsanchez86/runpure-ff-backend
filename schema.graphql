@@ -397,6 +397,9 @@ type Mutation {
   Forced refresh; 60-second cooldown per resource; RETAINED access refreshes nothing.
   """
   refreshFantasyLeague(leagueId: ID!, resources: [LeagueResource!]): FantasyLeague!
+
+  """Records this sign-in, creating the account on the first one."""
+  signIn: User!
 }
 
 enum PlatformCode {

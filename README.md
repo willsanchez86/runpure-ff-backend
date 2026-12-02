@@ -64,8 +64,9 @@ is set, and never touch your development data:
 - **Endpoint:** one GraphQL endpoint at `/graphql`, built code-first with Pothos and served
   by GraphQL Yoga. `npm run schema` prints the contract to `schema.graphql`; commit it with
   the change that produced it (ADR-0016).
-- **Auth:** every request needs a Firebase ID token (`Authorization: Bearer <token>`) for an
-  account in the `users` table; otherwise 401 or 403 (ADR-0015).
+- **Auth:** every request needs a valid Firebase ID token (`Authorization: Bearer <token>`);
+  otherwise 401 (ADR-0015). Any verified sign-in can call `signIn`; everything else needs an
+  account in the `users` table, or gets 403 `ACCOUNT_REQUIRED`.
 - **CORS and rate limiting:** CORS allows only `FRONTEND_ORIGIN`, and requests are
   rate-limited per client IP.
 - **Trusted documents only:** only documents in `persisted/` run. `GRAPHQL_ALLOW_ARBITRARY=true`

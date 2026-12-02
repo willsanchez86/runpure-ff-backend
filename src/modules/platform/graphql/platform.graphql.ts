@@ -5,6 +5,7 @@
  * so nothing cached crosses requests or accounts. */
 import { GraphQLError } from 'graphql';
 import { builder, type GraphQLContext } from '../../../graphql/builder.js';
+import { viewer } from '../../../graphql/viewer.js';
 import type { MemberRecord, SlotRecord, TeamRecord, TransactionRecord } from '../model/read.model.js';
 import { findConnectionsForUser, type ConnectionRecord } from '../model/connection.model.js';
 import { readLinksForUser, readLeagues } from '../model/read.model.js';
@@ -554,13 +555,13 @@ const FantasyLeaguesResultRef = builder.objectRef<LeaguesResult>('FantasyLeagues
  */
 async function viewerConnections(ctx: GraphQLContext, season: number, currentSeasonValue: number): Promise<ConnectionView[]> {
   const services = deps();
-  const connections = await findConnectionsForUser(services.pool, ctx.user.id);
+  const connections = await findConnectionsForUser(services.pool, viewer(ctx).id);
   if (season === currentSeasonValue) {
     for (const connection of connections) {
       if (connection.status === 'active') await services.refresh.discover(connection, season);
     }
   }
-  const current = await findConnectionsForUser(services.pool, ctx.user.id);
+  const current = await findConnectionsForUser(services.pool, viewer(ctx).id);
   return Promise.all(current.map((connection) => viewConnection(services, connection, season)));
 }
 
@@ -577,7 +578,7 @@ builder.queryFields((field) => ({
     description: "The viewer's platform connections, active and inactive.",
     resolve: async (_root, _args, ctx) => {
       const services = deps();
-      const connections = await findConnectionsForUser(services.pool, ctx.user.id);
+      const connections = await findConnectionsForUser(services.pool, viewer(ctx).id);
       // only a viewer with an active connection may cause a platform call (spec §5.6)
       const season = await currentSeason(services.refresh, { call: connections.some((connection) => connection.status === 'active') });
       return Promise.all(connections.map((connection) => viewConnection(services, connection, season)));
@@ -589,18 +590,18 @@ builder.queryFields((field) => ({
     resolve: async (_root, args, ctx): Promise<LeaguesResult> => {
       const services = deps();
       const requested = seasonArg(args.season);
-      const hasActive = (await findConnectionsForUser(services.pool, ctx.user.id)).some((connection) => connection.status === 'active');
+      const hasActive = (await findConnectionsForUser(services.pool, viewer(ctx).id)).some((connection) => connection.status === 'active');
       const thisSeason = await currentSeason(services.refresh, { call: hasActive });
       const season = requested ?? thisSeason;
       const discovery = await viewerConnections(ctx, season, thisSeason);
-      const links = await readLinksForUser(services.pool, ctx.user.id, { season });
+      const links = await readLinksForUser(services.pool, viewer(ctx).id, { season });
       const usable = links.length > 0 || discovery.some((view) => view.discovery.lastSuccessAt !== null);
       const leagueIds = [...new Set(links.map((link) => link.leagueId))];
       const leagues = await readLeagues(services.pool, leagueIds);
       const data = leagues.map((league): LeagueView => {
         const mine = links.filter((link) => link.leagueId === league.id);
         const active = mine.some((link) => link.connectionActive && link.leftAt === null);
-        return { league, access: active ? 'ACTIVE' : 'RETAINED', viewerUserId: ctx.user.id };
+        return { league, access: active ? 'ACTIVE' : 'RETAINED', viewerUserId: viewer(ctx).id };
       });
       // complete only for the current season, where discovery runs; another season is never re-read
       const complete = season === thisSeason && discovery.filter((view) => view.connection.status === 'active').every((view) => view.discovery.state === 'FRESH');
@@ -615,7 +616,7 @@ builder.queryFields((field) => ({
     resolve: async (_root, args, ctx) => {
       const leagueId = parseKey(args.id);
       if (leagueId === undefined) return null;
-      return (await viewLeague(deps(), ctx.user.id, leagueId)) ?? null;
+      return (await viewLeague(deps(), viewer(ctx).id, leagueId)) ?? null;
     },
   }),
 }));
@@ -640,7 +641,7 @@ builder.mutationFields((field) => ({
     args: { username: field.arg.string({ required: true }) },
     resolve: async (_root, args, ctx) => {
       try {
-        return await describe(await connectSleeper(platformServices(), ctx.user, args.username));
+        return await describe(await connectSleeper(platformServices(), viewer(ctx), args.username));
       } catch (error) {
         throw toGraphQLError(error);
       }
@@ -653,7 +654,7 @@ builder.mutationFields((field) => ({
       const connectionId = parseKey(args.connectionId);
       if (connectionId === undefined) throw notFound();
       try {
-        return await describe(await disconnectPlatform(platformServices(), ctx.user, connectionId));
+        return await describe(await disconnectPlatform(platformServices(), viewer(ctx), connectionId));
       } catch (error) {
         throw toGraphQLError(error);
       }
@@ -666,7 +667,7 @@ builder.mutationFields((field) => ({
       const connectionId = parseKey(args.connectionId);
       if (connectionId === undefined) throw notFound();
       try {
-        return await describe(await reconnectPlatform(platformServices(), ctx.user, connectionId));
+        return await describe(await reconnectPlatform(platformServices(), viewer(ctx), connectionId));
       } catch (error) {
         throw toGraphQLError(error);
       }
@@ -679,7 +680,7 @@ builder.mutationFields((field) => ({
     resolve: async (_root, args, ctx) => {
       const leagueId = parseKey(args.leagueId);
       const services = deps();
-      const view = leagueId === undefined ? undefined : await viewLeague(services, ctx.user.id, leagueId);
+      const view = leagueId === undefined ? undefined : await viewLeague(services, viewer(ctx).id, leagueId);
       if (!view) throw notFound();
       if (view.access !== 'ACTIVE') return view;
       const week = await services.refresh.currentWeek();
