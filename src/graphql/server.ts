@@ -1,8 +1,9 @@
-/** GraphQL Yoga server with trusted documents and operation logging (ADR-0017 items 5, 7, 9). */
+/** GraphQL Yoga server with trusted documents, operation logging (ADR-0017 items 5, 7, 9) and the account gate (ADR-0040 item 6). */
 import type { Request, Response } from 'express';
 import { createYoga, type Plugin } from 'graphql-yoga';
 import { usePersistedOperations } from '@graphql-yoga/plugin-persisted-operations';
 import { env } from '../config/env.js';
+import { accountGate } from './account-gate.js';
 import type { GraphQLContext } from './builder.js';
 import { loadPersistedStore } from './persisted-store.js';
 import { schema } from './schema.js';
@@ -33,7 +34,7 @@ export interface GraphQLServerOptions {
   allowArbitraryOperations?: boolean;
 }
 
-/** GraphQL Yoga mounted on Express (ADR-0017 item 7). Expects req.user to be set. */
+/** GraphQL Yoga mounted on Express (ADR-0017 item 7). Expects req.identity to be set. */
 export function createGraphQLServer(options: GraphQLServerOptions = {}) {
   const store = loadPersistedStore();
   const allowArbitrary = options.allowArbitraryOperations ?? env.allowArbitraryOperations;
@@ -47,8 +48,8 @@ export function createGraphQLServer(options: GraphQLServerOptions = {}) {
     // default, would overwrite it with whatever origin the request names (ADR-0014).
     cors: false,
     context: ({ req }) => {
-      if (!req.user) throw new Error('GraphQL reached without a signed-in user');
-      return { user: req.user };
+      if (!req.identity) throw new Error('GraphQL reached without a verified token');
+      return { identity: req.identity, user: req.user ?? null };
     },
     plugins: [
       usePersistedOperations({
@@ -56,6 +57,7 @@ export function createGraphQLServer(options: GraphQLServerOptions = {}) {
         allowArbitraryOperations: () => allowArbitrary,
       }),
       logOperations,
+      accountGate,
     ],
   });
 }

@@ -1,4 +1,4 @@
-/** platform_connection reads and writes (planning spec ff-platform-integration-spec §2.2, §2.3, §5.6;
+/** user_platforms reads and writes (planning spec ff-platform-integration-spec §2.2, §2.3, §5.6;
  * ADR-0034). The table has two unique keys, so it is written by explicit insert and update after a locking
  * read (R32). Every state write after creation carries the generation guard (`AND generation = ?`). */
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
@@ -6,7 +6,7 @@ import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql
 /** One connection as the services use it. */
 export interface ConnectionRecord {
   id: number;
-  userId: number;
+  userId: string;
   sourceCode: string;
   sourceUserId: string;
   status: 'active' | 'inactive';
@@ -24,7 +24,7 @@ export interface ConnectionRecord {
 
 interface ConnectionRow extends RowDataPacket {
   id: number;
-  user_id: number;
+  user_id: string;
   source_code: string;
   source_user_id: string;
   status: 'active' | 'inactive';
@@ -42,7 +42,7 @@ interface ConnectionRow extends RowDataPacket {
 
 const SELECT = `SELECT c.id, c.user_id, c.source_code, c.source_user_id, c.status, c.generation, c.connected_at, c.disconnected_at,
        c.sync_attempt_at, c.sync_success_at, c.sync_error_at, c.sync_error_code, c.sync_season, u.username, u.display_name
-  FROM platform_connection c JOIN platform_user u ON u.source_code = c.source_code AND u.source_user_id = c.source_user_id`;
+  FROM user_platforms c JOIN platform_user u ON u.source_code = c.source_code AND u.source_user_id = c.source_user_id`;
 
 /** Maps a row to ConnectionRecord. */
 function toRecord(row: ConnectionRow): ConnectionRecord {
@@ -66,13 +66,13 @@ function toRecord(row: ConnectionRow): ConnectionRecord {
 }
 
 /** The viewer's connections, active and inactive (authorization: by user_id only). */
-export async function findConnectionsForUser(db: Pool | PoolConnection, userId: number): Promise<ConnectionRecord[]> {
+export async function findConnectionsForUser(db: Pool | PoolConnection, userId: string): Promise<ConnectionRecord[]> {
   const [rows] = await db.query<ConnectionRow[]>(`${SELECT} WHERE c.user_id = ? ORDER BY c.id`, [userId]);
   return rows.map(toRecord);
 }
 
 /** One of the viewer's connections; undefined when absent or another account's (spec §6.5). */
-export async function findConnectionForUser(db: Pool | PoolConnection, connectionId: number, userId: number, lock = false): Promise<ConnectionRecord | undefined> {
+export async function findConnectionForUser(db: Pool | PoolConnection, connectionId: number, userId: string, lock = false): Promise<ConnectionRecord | undefined> {
   const [rows] = await db.query<ConnectionRow[]>(`${SELECT} WHERE c.id = ? AND c.user_id = ?${lock ? ' FOR UPDATE' : ''}`, [connectionId, userId]);
   return rows[0] ? toRecord(rows[0]) : undefined;
 }
@@ -80,7 +80,7 @@ export async function findConnectionForUser(db: Pool | PoolConnection, connectio
 /** Active connections whose platform user still links the league without left_at (daily job, access). */
 export async function activeConnectionsForLeague(db: Pool | PoolConnection, leagueId: number): Promise<ConnectionRecord[]> {
   const [rows] = await db.query<ConnectionRow[]>(
-    `${SELECT} JOIN platform_user_league pul ON pul.source_code = c.source_code AND pul.source_user_id = c.source_user_id
+    `${SELECT} JOIN user_leagues pul ON pul.source_code = c.source_code AND pul.source_user_id = c.source_user_id
       WHERE pul.league_id = ? AND pul.left_at IS NULL AND c.status = 'active'`,
     [leagueId],
   );
@@ -99,19 +99,19 @@ interface ExistingRow extends RowDataPacket {
  */
 export async function activateConnection(
   connection: PoolConnection,
-  userId: number,
+  userId: string,
   sourceCode: string,
   sourceUserId: string,
   at: Date,
 ): Promise<{ id: number; generation: number }> {
   const [found] = await connection.query<ExistingRow[]>(
-    'SELECT id, generation FROM platform_connection WHERE user_id = ? AND source_code = ? AND source_user_id = ? FOR UPDATE',
+    'SELECT id, generation FROM user_platforms WHERE user_id = ? AND source_code = ? AND source_user_id = ? FOR UPDATE',
     [userId, sourceCode, sourceUserId],
   );
   const existing = found[0];
   if (!existing) {
     const [result] = await connection.query<ResultSetHeader>(
-      `INSERT INTO platform_connection (user_id, source_code, source_user_id, link_method, status, generation, connected_at)
+      `INSERT INTO user_platforms (user_id, source_code, source_user_id, link_method, status, generation, connected_at)
        VALUES (?, ?, ?, 'username', 'active', 1, ?)`,
       [userId, sourceCode, sourceUserId, at],
     );
@@ -119,7 +119,7 @@ export async function activateConnection(
   }
   const generation = existing.generation + 1;
   await connection.query(
-    "UPDATE platform_connection SET status = 'active', generation = ?, connected_at = ?, disconnected_at = NULL WHERE id = ? AND generation = ?",
+    "UPDATE user_platforms SET status = 'active', generation = ?, connected_at = ?, disconnected_at = NULL WHERE id = ? AND generation = ?",
     [generation, at, existing.id, existing.generation],
   );
   return { id: Number(existing.id), generation };
@@ -134,28 +134,28 @@ interface ActiveRow extends RowDataPacket {
  * and processes) and returns the platform user IDs of its active connections. Callers check the connection
  * limit against this inside the same transaction (owner, 2026-12-01).
  */
-export async function lockAccountConnections(connection: PoolConnection, userId: number, sourceCode: string): Promise<string[]> {
-  await connection.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
+export async function lockAccountConnections(connection: PoolConnection, userId: string, sourceCode: string): Promise<string[]> {
+  await connection.query('SELECT user_id FROM users WHERE user_id = ? FOR UPDATE', [userId]);
   const [rows] = await connection.query<ActiveRow[]>(
-    "SELECT source_user_id FROM platform_connection WHERE user_id = ? AND source_code = ? AND status = 'active'",
+    "SELECT source_user_id FROM user_platforms WHERE user_id = ? AND source_code = ? AND status = 'active'",
     [userId, sourceCode],
   );
   return rows.map((row) => row.source_user_id);
 }
 
 /** The number of the account's active connections on a platform (the pre-check before any outbound call). */
-export async function countActiveConnections(db: Pool | PoolConnection, userId: number, sourceCode: string): Promise<number> {
+export async function countActiveConnections(db: Pool | PoolConnection, userId: string, sourceCode: string): Promise<number> {
   const [rows] = await db.query<RowDataPacket[]>(
-    "SELECT COUNT(*) AS n FROM platform_connection WHERE user_id = ? AND source_code = ? AND status = 'active'",
+    "SELECT COUNT(*) AS n FROM user_platforms WHERE user_id = ? AND source_code = ? AND status = 'active'",
     [userId, sourceCode],
   );
   return Number(rows[0]?.n ?? 0);
 }
 
 /** Disconnects under the generation guard (spec §5.6): inactive, disconnected_at, generation + 1. Nothing deleted. */
-export async function deactivateConnection(connection: PoolConnection, connectionId: number, userId: number, generation: number, at: Date): Promise<boolean> {
+export async function deactivateConnection(connection: PoolConnection, connectionId: number, userId: string, generation: number, at: Date): Promise<boolean> {
   const [result] = await connection.query<ResultSetHeader>(
-    "UPDATE platform_connection SET status = 'inactive', disconnected_at = ?, generation = generation + 1 WHERE id = ? AND user_id = ? AND generation = ?",
+    "UPDATE user_platforms SET status = 'inactive', disconnected_at = ?, generation = generation + 1 WHERE id = ? AND user_id = ? AND generation = ?",
     [at, connectionId, userId, generation],
   );
   return result.affectedRows === 1;
@@ -170,11 +170,11 @@ export async function recordDiscovery(
 ): Promise<boolean> {
   const [result] = outcome.errorCode
     ? await db.query<ResultSetHeader>(
-        'UPDATE platform_connection SET sync_attempt_at = ?, sync_error_at = ?, sync_error_code = ?, sync_season = ? WHERE id = ? AND generation = ?',
+        'UPDATE user_platforms SET sync_attempt_at = ?, sync_error_at = ?, sync_error_code = ?, sync_season = ? WHERE id = ? AND generation = ?',
         [outcome.attemptAt, outcome.attemptAt, outcome.errorCode, outcome.season, connectionId, generation],
       )
     : await db.query<ResultSetHeader>(
-        'UPDATE platform_connection SET sync_attempt_at = ?, sync_success_at = ?, sync_error_at = NULL, sync_error_code = NULL, sync_season = ? WHERE id = ? AND generation = ?',
+        'UPDATE user_platforms SET sync_attempt_at = ?, sync_success_at = ?, sync_error_at = NULL, sync_error_code = NULL, sync_season = ? WHERE id = ? AND generation = ?',
         [outcome.attemptAt, outcome.successAt ?? outcome.attemptAt, outcome.season, connectionId, generation],
       );
   return result.affectedRows === 1;

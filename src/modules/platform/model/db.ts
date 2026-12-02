@@ -2,56 +2,14 @@
  * §2.3; schema principles R30, R32). Table and column names come only from the constants of the model
  * files, never from input; every value is parameter-bound. */
 import type { Pool, PoolConnection, ResultSetHeader } from 'mysql2/promise';
-import { logEvent } from '../../../lib/log.js';
-
-/** MySQL errors that end a concurrent first import: deadlock (1213) and duplicate key (1062). */
-const DEADLOCK = 1213;
-const DUPLICATE_KEY = 1062;
+import { inTransaction as runInTransaction } from '../../../db/transaction.js';
 
 /** A value a platform row may carry. */
 export type SqlValue = string | number | boolean | Date | null;
 
-/** True for an error MySQL raised with the given number. */
-function hasErrno(error: unknown, errno: number): boolean {
-  return typeof error === 'object' && error !== null && (error as { errno?: number }).errno === errno;
-}
-
-/** True when a duplicate-key error names one of the given natural keys (spec §2.3 step 4). */
-function isNaturalKeyRace(error: unknown, naturalKeys: readonly string[]): boolean {
-  if (hasErrno(error, DEADLOCK)) return true;
-  if (!hasErrno(error, DUPLICATE_KEY)) return false;
-  const message = error instanceof Error ? error.message : '';
-  return naturalKeys.some((key) => message.includes(key));
-}
-
-/**
- * Runs `work` in one transaction (R30). A deadlock, or a duplicate on one of `naturalKeys`, rolls the whole
- * transaction back and runs it once more from the start (spec §2.3 step 4); any other error, or a second
- * failure, rolls back and is rethrown.
- */
-export async function inTransaction<T>(
-  pool: Pool,
-  work: (connection: PoolConnection) => Promise<T>,
-  naturalKeys: readonly string[] = ['uq_fantasy_league_source', 'uq_platform_connection_account'],
-): Promise<T> {
-  for (let attempt = 1; ; attempt += 1) {
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
-      const result = await work(connection);
-      await connection.commit();
-      return result;
-    } catch (error) {
-      await connection.rollback();
-      if (attempt === 1 && isNaturalKeyRace(error, naturalKeys)) {
-        logEvent('platform.retry', { reason: hasErrno(error, DEADLOCK) ? 'deadlock' : 'duplicate_natural_key' }, 'warn');
-        continue;
-      }
-      throw error;
-    } finally {
-      connection.release();
-    }
-  }
+/** A platform transaction: retried once on a deadlock or a duplicate of either natural key (spec §2.3 step 4). */
+export function inTransaction<T>(pool: Pool, work: (connection: PoolConnection) => Promise<T>): Promise<T> {
+  return runInTransaction(pool, work, ['uq_fantasy_league_source', 'uq_user_platforms_account'], 'platform.retry');
 }
 
 /** Rows per multi-row statement. */

@@ -7,10 +7,11 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { AddressInfo } from 'node:net';
 import { createGraphQLServer } from '../graphql/server.js';
-import '../middleware/auth.js'; // declares req.user
+import '../middleware/auth.js'; // declares req.identity and req.user
 
 function standInUser(req: Request, _res: Response, next: NextFunction): void {
-  req.user = { id: 0, firebaseUid: 'spike', isOperator: false };
+  req.identity = { uid: 'spike', authTime: 0 };
+  req.user = { id: 'spike', isOperator: false };
   next();
 }
 
@@ -32,7 +33,7 @@ try {
     body: JSON.stringify({ query: '{ me { id isOperator } }' }),
   });
   const body = (await res.json()) as { data?: { me?: { id: string } }; errors?: unknown };
-  if (res.status === 200 && body.data?.me?.id === '0') {
+  if (res.status === 200 && body.data?.me?.id === 'spike') {
     console.log('SPIKE PASSED: GraphQL Yoga answered through Express 5.', JSON.stringify(body));
   } else {
     console.error(`SPIKE FAILED: HTTP ${res.status}`, JSON.stringify(body));

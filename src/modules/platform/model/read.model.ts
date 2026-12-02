@@ -70,7 +70,7 @@ export interface LeagueLink {
 }
 
 /** Every link from the viewer's connections to leagues (optionally of one season, or one league). */
-export async function readLinksForUser(db: Db, userId: number, filter: { season?: number; leagueId?: number } = {}): Promise<LeagueLink[]> {
+export async function readLinksForUser(db: Db, userId: string, filter: { season?: number; leagueId?: number } = {}): Promise<LeagueLink[]> {
   const conditions = ['c.user_id = ?'];
   const values: (number | string)[] = [userId];
   if (filter.season !== undefined) {
@@ -83,8 +83,8 @@ export async function readLinksForUser(db: Db, userId: number, filter: { season?
   }
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT pul.league_id, c.id AS connection_id, c.status, pul.left_at, fl.season
-       FROM platform_connection c
-       JOIN platform_user_league pul ON pul.source_code = c.source_code AND pul.source_user_id = c.source_user_id
+       FROM user_platforms c
+       JOIN user_leagues pul ON pul.source_code = c.source_code AND pul.source_user_id = c.source_user_id
        JOIN fantasy_league fl ON fl.id = pul.league_id
       WHERE ${conditions.join(' AND ')}`,
     values,
@@ -102,8 +102,8 @@ export async function readLinksForUser(db: Db, userId: number, filter: { season?
 export async function readSyncedLeagueIds(db: Db, season: number): Promise<number[]> {
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT DISTINCT pul.league_id
-       FROM platform_user_league pul
-       JOIN platform_connection c ON c.source_code = pul.source_code AND c.source_user_id = pul.source_user_id AND c.status = 'active'
+       FROM user_leagues pul
+       JOIN user_platforms c ON c.source_code = pul.source_code AND c.source_user_id = pul.source_user_id AND c.status = 'active'
        JOIN fantasy_league fl ON fl.id = pul.league_id
       WHERE pul.left_at IS NULL AND fl.season = ?
       ORDER BY pul.league_id`,

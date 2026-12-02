@@ -1,7 +1,7 @@
 /**
  * Platform integration tests against an isolated MySQL schema (planning spec ff-platform-integration-spec
  * §10 tasks 6–8; PI-T01–PI-T10 on fixtures). Sleeper is a fixture transport: no network. Gated on
- * TEST_DATABASE_URL (sql/0001-0018 applied); uses namespaced rows (teams ZYA/ZYB, ids zy_*) and removes
+ * TEST_DATABASE_URL (sql/0001-0019 applied); uses namespaced rows (teams ZYA/ZYB, ids zy_*) and removes
  * them afterwards. Covers the field mapping, idempotency, obsolete-row removal, absent-is-not-empty,
  * final-week corrections, discovery reconciliation, a concurrent first import, the generation guard and
  * GraphQL isolation between two accounts.
@@ -32,7 +32,7 @@ const SEASON = 2026;
 const PLATFORM_TABLES = [
   'fantasy_transaction_budget', 'fantasy_transaction_pick', 'fantasy_transaction_player', 'fantasy_transaction_roster', 'fantasy_transaction',
   'fantasy_matchup_slot', 'fantasy_matchup_team', 'fantasy_roster_slot', 'fantasy_team_co_owner', 'fantasy_team', 'fantasy_league_member',
-  'fantasy_league_scoring_rule', 'fantasy_league_position', 'fantasy_league_sync', 'fantasy_league_capability', 'platform_user_league',
+  'fantasy_league_scoring_rule', 'fantasy_league_position', 'fantasy_league_sync', 'fantasy_league_capability', 'user_leagues',
 ];
 
 /** Mutable fixtures, keyed by request path. */
@@ -129,11 +129,11 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
   const removeRows = async (): Promise<void> => {
     const leagues = (await rows('SELECT id FROM fantasy_league WHERE source_league_id LIKE ?', ['zy\\_%'])).map((row) => Number(row.id));
     if (leagues.length > 0) for (const table of PLATFORM_TABLES) await pool.query(`DELETE FROM ${table} WHERE league_id IN (?)`, [leagues]);
-    await pool.query("DELETE FROM platform_user_league WHERE source_user_id LIKE 'zy\\_%'");
-    await pool.query("DELETE FROM platform_connection WHERE source_user_id LIKE 'zy\\_%'");
+    await pool.query("DELETE FROM user_leagues WHERE source_user_id LIKE 'zy\\_%'");
+    await pool.query("DELETE FROM user_platforms WHERE source_user_id LIKE 'zy\\_%'");
     if (leagues.length > 0) await pool.query('DELETE FROM fantasy_league WHERE id IN (?)', [leagues]);
     await pool.query("DELETE FROM platform_user WHERE source_user_id LIKE 'zy\\_%'");
-    await pool.query("DELETE FROM users WHERE firebase_uid LIKE 'zy-test-%'");
+    await pool.query("DELETE FROM users WHERE user_id LIKE 'zy-test-%'");
     await pool.query('DELETE FROM player_source WHERE gsis_id IN (?)', [PLAYERS]);
     await pool.query('DELETE FROM team_source WHERE team_abbr IN (?)', [TEAMS]);
     await pool.query('DELETE FROM player WHERE gsis_id IN (?)', [PLAYERS]);
@@ -150,18 +150,17 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     await pool.query('INSERT INTO player (gsis_id) VALUES ?', [PLAYERS.map((id) => [id])]);
     await pool.query("INSERT INTO team_source (team_abbr, source_code, source_team_id) VALUES ('ZYA', 'sleeper', 'ZYA'), ('ZYB', 'sleeper', 'ZYB')");
     await pool.query("INSERT INTO player_source (gsis_id, source_code, source_player_id) VALUES ('ZY-0000001', 'sleeper', 'zy_4046'), ('ZY-0000002', 'sleeper', 'zy_5000')");
-    await pool.query("INSERT INTO users (firebase_uid) VALUES ('zy-test-a'), ('zy-test-b')");
-    const users = await rows("SELECT id, firebase_uid FROM users WHERE firebase_uid LIKE 'zy-test-%' ORDER BY firebase_uid");
-    accountA = { id: Number(users[0]!.id), firebaseUid: 'zy-test-a', isOperator: false };
-    accountB = { id: Number(users[1]!.id), firebaseUid: 'zy-test-b', isOperator: false };
+    await pool.query("INSERT INTO users (user_id) VALUES ('zy-test-a'), ('zy-test-b')");
+    accountA = { id: 'zy-test-a', isOperator: false };
+    accountB = { id: 'zy-test-b', isOperator: false };
   });
 
   beforeEach(async () => {
     await settleBackgroundImports();
     const leagues = (await rows('SELECT id FROM fantasy_league WHERE source_league_id LIKE ?', ['zy\\_%'])).map((row) => Number(row.id));
     if (leagues.length > 0) for (const table of PLATFORM_TABLES) await pool.query(`DELETE FROM ${table} WHERE league_id IN (?)`, [leagues]);
-    await pool.query("DELETE FROM platform_user_league WHERE source_user_id LIKE 'zy\\_%'");
-    await pool.query("DELETE FROM platform_connection WHERE source_user_id LIKE 'zy\\_%'");
+    await pool.query("DELETE FROM user_leagues WHERE source_user_id LIKE 'zy\\_%'");
+    await pool.query("DELETE FROM user_platforms WHERE source_user_id LIKE 'zy\\_%'");
     if (leagues.length > 0) await pool.query('DELETE FROM fantasy_league WHERE id IN (?)', [leagues]);
     await pool.query("DELETE FROM platform_user WHERE source_user_id LIKE 'zy\\_%'");
     await pool.query("DELETE FROM platform_nfl_state WHERE source_code = 'sleeper'");
@@ -321,13 +320,13 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     fixtures[`/user/${USER_A}/leagues/nfl/${String(SEASON)}`] = [leagueFixture({ league_id: OTHER_LEAGUE, name: 'ZY Other' })];
     clock += 3_600_000;
     await refresh.discover(connection!, SEASON, { force: true });
-    const left = await rows('SELECT pul.left_at, fl.source_league_id FROM platform_user_league pul JOIN fantasy_league fl ON fl.id = pul.league_id WHERE pul.source_user_id = ? ORDER BY fl.source_league_id', [USER_A]);
+    const left = await rows('SELECT pul.left_at, fl.source_league_id FROM user_leagues pul JOIN fantasy_league fl ON fl.id = pul.league_id WHERE pul.source_user_id = ? ORDER BY fl.source_league_id', [USER_A]);
     assert.deepEqual(left.map((row) => [row.source_league_id, row.left_at === null]), [[LEAGUE, false], [OTHER_LEAGUE, true]]);
     fixtures[`/user/${USER_A}/leagues/nfl/${String(SEASON)}`] = [leagueFixture()];
     clock += 3_600_000;
     const [current] = await findConnectionsForUser(pool, accountA.id);
     await refresh.discover(current!, SEASON, { force: true });
-    const back = await rows('SELECT left_at FROM platform_user_league WHERE source_user_id = ? AND league_id = ?', [USER_A, await leagueId()]);
+    const back = await rows('SELECT left_at FROM user_leagues WHERE source_user_id = ? AND league_id = ?', [USER_A, await leagueId()]);
     assert.equal(back[0]!.left_at, null);
   });
 
@@ -338,7 +337,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     ]);
     assert.equal(Number((await rows('SELECT COUNT(*) AS n FROM fantasy_league WHERE source_league_id = ?', [LEAGUE]))[0]!.n), 1);
     assert.deepEqual(results.map((connection) => connection.status), ['active', 'active'], 'both connects succeeded');
-    const links = await rows('SELECT source_user_id FROM platform_user_league WHERE league_id = ? ORDER BY source_user_id', [await leagueId()]);
+    const links = await rows('SELECT source_user_id FROM user_leagues WHERE league_id = ? ORDER BY source_user_id', [await leagueId()]);
     assert.deepEqual(links.map((row) => row.source_user_id), [USER_A, USER_B], 'both accounts linked to the one league');
   });
 
@@ -365,7 +364,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     const league = (retained.data as { fantasyLeague: { access: string; settings: { freshness: { state: string } } } }).fantasyLeague;
     assert.equal(league.access, 'RETAINED');
     assert.equal(league.settings.freshness.state, 'NOT_CURRENT');
-    const dev = await graphql({ schema, source: 'mutation { connectSleeper(username: "zy_a") { id } }', contextValue: { user: { id: 0, firebaseUid: 'dev', isOperator: false } } });
+    const dev = await graphql({ schema, source: 'mutation { connectSleeper(username: "zy_a") { id } }', contextValue: { user: { id: 'local-dev', isOperator: false } } });
     assert.equal(dev.errors?.[0]?.extensions?.code, 'ACCOUNT_REQUIRED');
     resetConnectAttempts(); // the account connected above; the cooldown is tested separately
     const bad = await graphql({ schema, source: 'mutation { connectSleeper(username: "not valid!") { id } }', contextValue: { user: accountA } });
@@ -401,7 +400,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     const extra = ['zy_extra_1', 'zy_extra_2', 'zy_extra_3', 'zy_extra_4', 'zy_extra_5'];
     await pool.query('INSERT INTO platform_user (source_code, source_user_id) VALUES ?', [extra.map((id) => ['sleeper', id])]);
     await pool.query(
-      'INSERT INTO platform_connection (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES ?',
+      'INSERT INTO user_platforms (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES ?',
       [extra.map((id) => [accountA.id, 'sleeper', id, 'username', 'active', now()])],
     );
     assert.equal(extra.length, MAX_ACTIVE_CONNECTIONS);
@@ -413,7 +412,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     const extra = ['zy_extra_1', 'zy_extra_2', 'zy_extra_3', 'zy_extra_4'];
     await pool.query('INSERT INTO platform_user (source_code, source_user_id) VALUES ?', [[...extra, 'zy_extra_5'].map((id) => ['sleeper', id])]);
     await pool.query(
-      'INSERT INTO platform_connection (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES ?',
+      'INSERT INTO user_platforms (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES ?',
       [extra.map((id) => [accountA.id, 'sleeper', id, 'username', 'active', now()])],
     );
     // another request (or process) adds a fifth connection while this one reads the platform
@@ -421,12 +420,12 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
       if (path !== '/user/zy_a') return;
       onRequest = undefined;
       await pool.query(
-        "INSERT INTO platform_connection (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES (?, 'sleeper', 'zy_extra_5', 'username', 'active', ?)",
+        "INSERT INTO user_platforms (user_id, source_code, source_user_id, link_method, status, connected_at) VALUES (?, 'sleeper', 'zy_extra_5', 'username', 'active', ?)",
         [accountA.id, now()],
       );
     };
     await rejectsCode(connectSleeper(deps(), accountA, 'zy_a'), 'CONNECTION_LIMIT');
-    assert.equal(Number((await rows("SELECT COUNT(*) AS n FROM platform_connection WHERE user_id = ? AND status = 'active'", [accountA.id]))[0]!.n), MAX_ACTIVE_CONNECTIONS);
+    assert.equal(Number((await rows("SELECT COUNT(*) AS n FROM user_platforms WHERE user_id = ? AND status = 'active'", [accountA.id]))[0]!.n), MAX_ACTIVE_CONNECTIONS);
   });
 
   test('isViewerTeam counts active connections only (owner, 2026-12-01)', async () => {
