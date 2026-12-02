@@ -1,0 +1,7 @@
+query FantasyLeagues($season: Int) {
+  fantasyLeagues(season: $season) {
+    season complete
+    discovery { connection { id status health } freshness { state lastSuccessAt error { code at } } }
+    data { id sourceLeagueId season name status access }
+  }
+}

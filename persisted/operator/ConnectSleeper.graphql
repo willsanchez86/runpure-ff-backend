@@ -1,0 +1,3 @@
+mutation ConnectSleeper($username: String!) {
+  connectSleeper(username: $username) { id status health sourceUserId username displayName connectedAt discovery { state lastSuccessAt error { code at } } }
+}

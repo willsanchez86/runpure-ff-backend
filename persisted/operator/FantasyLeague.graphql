@@ -1,0 +1,29 @@
+query FantasyLeague($id: ID!, $week: Int) {
+  fantasyLeague(id: $id) {
+    id platform sourceLeagueId season name status access
+    settings { freshness { state lastSuccessAt error { code at } cooldownUntil }
+      data { totalRosters seasonType leagueType bestBall startWeek lastScoredWeek leagueAverageMatch addsDisabled offseasonAddsAllowed benchLock capacityOverride
+        waivers { type budget bidMin clearDays dayOfWeek daily dailyHour dailyDaysCode dailyLastRan }
+        trades { deadlineWeek disabled pickTradingAllowed reviewDays vetoVotesNeeded vetoAutoPoll }
+        reserve { slots allowsOut allowsDoubtful allowsSuspended allowsNa allowsDnr allowsCovid }
+        taxi { slots years allowsVeterans deadlineWeek }
+        playoffs { weekStart teams type roundType seedType }
+        positions scoring { statKey points } } }
+    members { freshness { state lastSuccessAt } data { sourceUserId displayName teamName isCommissioner current } }
+    rosters { freshness { state lastSuccessAt error { code at } } collection identity { references resolved unresolved complete }
+      data { id rosterId isViewerTeam owner { sourceUserId displayName } coOwners { sourceUserId displayName }
+        slots { group index slotCode player { sourcePlayerId resolution playerId teamAbbr } } } }
+    standings { freshness { state lastSuccessAt } data { teamId rosterId wins losses ties pointsFor pointsAgainst waiverPosition waiverBudgetUsed totalMoves } }
+    matchups(week: $week) { freshness { state lastSuccessAt } week
+      data { teamId rosterId matchupId opponentTeamId sourcePoints sourceCustomPoints isFinal
+        starters { index player { sourcePlayerId resolution playerId teamAbbr } sourcePoints }
+        bench { index player { sourcePlayerId resolution playerId teamAbbr } sourcePoints } } }
+    transactions(week: $week) { freshness { state lastSuccessAt } week
+      data { id sourceTransactionId type status week createdAt statusUpdatedAt waiverBid creator { sourceUserId displayName }
+        rosterIds consenterRosterIds adds { rosterId player { sourcePlayerId resolution playerId teamAbbr } }
+        drops { rosterId player { sourcePlayerId resolution playerId teamAbbr } }
+        picks { season round originalRosterId previousOwnerRosterId ownerRosterId } budget { senderRosterId receiverRosterId amount } } }
+    capabilities { name state basis verifiedAt checkedAt }
+    unresolvedPlayers { sourcePlayerId name position seenIn }
+  }
+}

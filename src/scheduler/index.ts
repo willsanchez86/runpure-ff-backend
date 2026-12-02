@@ -3,6 +3,7 @@ import { schedule, validate, type ScheduledTask } from 'node-cron';
 import { env } from '../config/env.js';
 import { runPipeline } from '../modules/pipeline/service/ingest.service.js';
 import { runReconciliation } from '../modules/pipeline/service/reconcile.service.js';
+import { runPlatformHistory } from '../modules/platform/jobs/platform-history.job.js';
 
 /**
  * In-process scheduler (ADR-0008; node-cron, ETL spec D12). It only holds schedules and
@@ -27,6 +28,8 @@ export function scheduledJobs(): ScheduledJob[] {
   return [
     ...env.cronSchedules.map((expression) => ({ name: 'ingest', expression, run: () => runPipeline({ kind: 'ingest' }) })),
     { name: 'reconcile', expression: env.reconcileCron, run: runReconciliation },
+    // daily platform history (platform spec §5.5); skipped while SLEEPER_LIVE_ENABLED is off
+    { name: 'platform_history', expression: env.platformHistoryCron, run: runPlatformHistory },
   ];
 }
 
