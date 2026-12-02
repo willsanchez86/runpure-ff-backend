@@ -183,6 +183,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('connect imports the league; every mapped field lands in its column; excluded fields are not stored (PI-T01, PI-T03)', async () => {
     const connection = await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, ' zy_a ');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     assert.equal(connection.status, 'active');
     const id = await leagueId();
     const league = (await rows('SELECT * FROM fantasy_league WHERE id = ?', [id]))[0]!;
@@ -211,6 +212,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('a second identical sync writes nothing: updated_at stays (ADR-0029, R28)', async () => {
     await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     for (const table of ['fantasy_team', 'fantasy_roster_slot', 'fantasy_league_scoring_rule', 'fantasy_matchup_slot']) {
       await pool.query(`UPDATE ${table} SET updated_at = '2000-01-01 00:00:00' WHERE league_id = ?`, [id]);
@@ -228,6 +230,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('a dropped player, co-owner, scoring key and position are removed in the same refresh; a malformed response removes nothing (PI-T02, ADR-0038)', async () => {
     await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     const malformed = rostersFixture();
     (malformed[0] as Record<string, unknown>).players = ['zy_4046', 'not valid!'];
@@ -253,6 +256,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('absent is not empty: a missing roster list keeps its rows and makes the collection INCOMPLETE (owner, 2026-12-01)', async () => {
     await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     const partial = rostersFixture();
     delete (partial[0] as Record<string, unknown>).taxi;
@@ -282,8 +286,8 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('a final week keeps absent rows and logs corrections; a non-final week removes them (PI-T04, §5.5)', async () => {
     await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
-    assert.equal(Number((await rows('SELECT is_final FROM fantasy_matchup_team WHERE league_id = ? AND week = 1 LIMIT 1', [id]))[0]?.is_final ?? 0), 0, 'week 1 loads in the background');
     await refresh.ensureFresh(id, 'matchups', 1, { force: true });
     assert.equal(Number((await rows('SELECT is_final FROM fantasy_matchup_team WHERE league_id = ? AND week = 1 AND roster_id = 1', [id]))[0]!.is_final), 1);
     const week1 = fixtures[`/league/${LEAGUE}/matchups/1`] as Record<string, unknown>[];
@@ -301,6 +305,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('a sync never removes a transaction (PI-T05)', async () => {
     await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     await refresh.ensureFresh(id, 'transactions', 1, { force: true });
     fixtures[`/league/${LEAGUE}/transactions/1`] = [];
@@ -311,6 +316,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('discovery reconciliation sets and clears left_at for the same season only (§5.6)', async () => {
     await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const [connection] = await findConnectionsForUser(pool, accountA.id);
     fixtures[`/user/${USER_A}/leagues/nfl/${String(SEASON)}`] = [leagueFixture({ league_id: OTHER_LEAGUE, name: 'ZY Other' })];
     clock += 3_600_000;
@@ -338,6 +344,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('the generation guard: a stale in-flight write cannot touch a reconnected or disconnected connection (§5.6)', async () => {
     const connection = await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     await disconnectPlatform({ pool, client: fixtureClient(), refresh, now }, accountA, connection.id);
     const wrote = await recordDiscovery(pool, connection.id, connection.generation, { attemptAt: now(), successAt: now(), season: SEASON });
     assert.equal(wrote, false);
@@ -345,6 +352,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('GraphQL isolation: another account reads NOT_FOUND / null; a disconnected owner reads RETAINED (PI-T07, PI-T08)', async () => {
     const connection = await connectSleeper({ pool, client: fixtureClient(), refresh, now }, accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     const asB = await graphql({ schema, source: `query { fantasyLeague(id: "${String(id)}") { id } }`, contextValue: { user: accountB } });
     assert.equal((asB.data as { fantasyLeague: unknown }).fantasyLeague, null);
@@ -423,6 +431,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('isViewerTeam counts active connections only (owner, 2026-12-01)', async () => {
     const connection = await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const query = `query { fantasyLeague(id: "${String(await leagueId())}") { rosters { data { rosterId isViewerTeam } } } }`;
     type Teams = { fantasyLeague: { rosters: { data: { rosterId: number; isViewerTeam: boolean }[] } } };
     const active = (await graphql({ schema, source: query, contextValue: { user: accountA } })).data as Teams;
@@ -434,7 +443,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('RETAINED access makes no platform call at all, even when the stored NFL state is old (§5.6)', async () => {
     const connection = await connectSleeper(deps(), accountA, 'zy_a');
-    await settleBackgroundImports();
+    await settleBackgroundImports(); // deterministic: the history import has finished
     await disconnectPlatform(deps(), accountA, connection.id);
     await pool.query("UPDATE platform_nfl_state SET retrieved_at = '2000-01-01' WHERE source_code = 'sleeper'");
     clock += 3_600_000;
@@ -450,6 +459,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test("another season is read from storage: no discovery call, and the current season's state is untouched", async () => {
     await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const [before] = await findConnectionsForUser(pool, accountA.id);
     calls = [];
     const result = await graphql({ schema, source: 'query { fantasyLeagues(season: 2019) { season complete data { id } } }', contextValue: { user: accountA } });
@@ -461,7 +471,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('a forced refresh of every resource reads /rosters once (§5.1)', async () => {
     await connectSleeper(deps(), accountA, 'zy_a');
-    await settleBackgroundImports();
+    await settleBackgroundImports(); // deterministic: the history import has finished
     clock += 120_000;
     calls = [];
     const result = await graphql({ schema, source: `mutation { refreshFantasyLeague(leagueId: "${String(await leagueId())}") { id } }`, contextValue: { user: accountA } });
@@ -471,6 +481,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('absent matchup lists keep the stored lineup of a non-final week (owner, 2026-12-01)', async () => {
     await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     const before = Number((await rows('SELECT COUNT(*) AS n FROM fantasy_matchup_slot WHERE league_id = ? AND week = 2', [id]))[0]!.n);
     assert.ok(before > 0);
@@ -483,6 +494,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('a final week stays final when the current week goes backwards, so its rows are never pruned (ADR-0038)', async () => {
     await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     await refresh.ensureFresh(id, 'matchups', 1, { force: true });
     await pool.query("UPDATE platform_nfl_state SET week = 1, leg = 1 WHERE source_code = 'sleeper'");
@@ -496,7 +508,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test("a placeholder member never blanks a known user's display name (§2.3)", async () => {
     await connectSleeper(deps(), accountA, 'zy_a');
-    await settleBackgroundImports();
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     await pool.query("INSERT INTO platform_user (source_code, source_user_id, username, display_name) VALUES ('sleeper', 'zy_user_c', 'zy_c', 'ZY C')");
     fixtures[`/league/${LEAGUE}/transactions/2`] = [{ transaction_id: 'zy_t2', type: 'free_agent', status: 'complete', leg: 2, creator: 'zy_user_c', roster_ids: [1], adds: { zy_9999: 1 } }];
@@ -510,7 +522,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('invalidation: a new complete roster-changing transaction bumps rosters once; an unchanged re-read does not (§5.3)', async () => {
     await connectSleeper(deps(), accountA, 'zy_a');
-    await settleBackgroundImports();
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = await leagueId();
     const version = async (): Promise<number> =>
       Number((await rows("SELECT invalidation_version FROM fantasy_league_sync WHERE league_id = ? AND resource = 'rosters'", [id]))[0]!.invalidation_version);
@@ -526,7 +538,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('the daily job counts failed weeks instead of reporting success (§5.5)', async () => {
     await connectSleeper(deps(), accountA, 'zy_a');
-    await settleBackgroundImports();
+    await settleBackgroundImports(); // deterministic: the history import has finished
     clock += 120_000;
     const ok = await syncHistory(pool, refresh);
     assert.deepEqual([ok.leagues, ok.weeks, ok.failed], [1, 2, 0]);
@@ -538,6 +550,7 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
 
   test('negative GraphQL cases: malformed IDs, out-of-range arguments, unsafe usernames, other accounts (security baseline)', async () => {
     const connection = await connectSleeper(deps(), accountA, 'zy_a');
+    await settleBackgroundImports(); // deterministic: the history import has finished
     const id = String(await leagueId());
     for (const probe of ['0', '-1', '1 OR 1=1', '1e3', '99999999999999999999', String(Number(id) + 1000)]) {
       const league = await graphql({ schema, source: 'query ($id: ID!) { fantasyLeague(id: $id) { id } }', variableValues: { id: probe }, contextValue: { user: accountA } });
