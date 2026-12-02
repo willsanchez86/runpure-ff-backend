@@ -5,7 +5,9 @@ import { closePool } from './db/pool.js';
 import { startScheduler, stopScheduler } from './scheduler/index.js';
 
 const app = createApp();
-const server = app.listen(env.port, () => {
+// with the local test identity on, only this machine may connect
+const host = env.localIdentity ? '127.0.0.1' : undefined;
+const server = app.listen(env.port, host as string, () => {
   console.log(`API listening on http://localhost:${env.port} (GraphQL at /graphql)`);
 });
 

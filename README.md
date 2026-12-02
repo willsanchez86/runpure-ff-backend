@@ -71,6 +71,10 @@ is set, and never touch your development data:
   rate-limited per client IP.
 - **Trusted documents only:** only documents in `persisted/` run. `GRAPHQL_ALLOW_ARBITRARY=true`
   lifts this for local development only.
+- **MCP server, local only (until E09 Phase 6):** `LOCAL_MCP_IDENTITY=true` with `LOCAL_MCP_TEST_USER` (the test
+  account's ID) and `LOCAL_MCP_SECRET` (at least 32 random bytes) lets the MCP server act as that one account. The
+  server then listens only on this machine, and startup refuses it in production. `EVALUATION_OPERATIONS=true` also
+  loads the plain reads used to check answers.
 - **Operator fields:** `pipelineRuns` and `ingestLedger` need `users.is_operator`. Until the
   frontend exists, read `job_run` and `ingest_ledger` directly in MySQL.
 - **Health check:** `GET /health` is a plain probe for the host, outside the API.
@@ -90,6 +94,7 @@ src/
     health/                  controller, routes
     account/                 users model; `me` field
     watchlist/               the account's watch list: one query, three mutations (ADR-0046)
+    playerdata/              search, stats, injury and depth-chart history for the MCP server (ADR-0044)
     pipeline/
       model/                 ingest_ledger and job_run queries
       service/

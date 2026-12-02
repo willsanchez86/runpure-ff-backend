@@ -36,7 +36,7 @@ export interface GraphQLServerOptions {
 
 /** GraphQL Yoga mounted on Express (ADR-0017 item 7). Expects req.identity to be set. */
 export function createGraphQLServer(options: GraphQLServerOptions = {}) {
-  const store = loadPersistedStore();
+  const store = loadPersistedStore({ evaluation: env.evaluationOperations });
   const allowArbitrary = options.allowArbitraryOperations ?? env.allowArbitraryOperations;
 
   return createYoga<{ req: Request; res: Response }, GraphQLContext>({
@@ -53,7 +53,7 @@ export function createGraphQLServer(options: GraphQLServerOptions = {}) {
     },
     plugins: [
       usePersistedOperations({
-        getPersistedOperation: (key: string) => store.get(key) ?? null,
+        getPersistedOperation: (key: string) => store.get(key)?.document ?? null,
         allowArbitraryOperations: () => allowArbitrary,
       }),
       logOperations,

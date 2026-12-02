@@ -1,0 +1,6 @@
+query DepthChartRows($season: Int!, $team: String!, $after: String, $limit: Int) {
+  depthChartRows(season: $season, team: $team, after: $after, limit: $limit) {
+    nextCursor
+    rows { observedAt team playerId formation position slot rank }
+  }
+}
