@@ -1,10 +1,12 @@
-/** Firebase ID-token check in front of the GraphQL endpoint (ADR-0015, ADR-0040; ADR-0017 item 2). */
+/** Firebase ID-token check in front of the GraphQL endpoint (ADR-0015, ADR-0040; ADR-0017 item 2). A local test
+ * token (Phases 3 to 5 only) is recognized by its issuer and never reaches the Firebase check. */
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { env } from '../config/env.js';
 import { getPool } from '../db/pool.js';
 import { findUser, type AppUser } from '../modules/account/model/user.model.js';
+import { authenticateLocal, claimsLocalIssuer, type LocalIdentitySettings } from './local-identity.js';
 
 /** Who the verified token says is calling. */
 export interface Identity {
@@ -32,6 +34,8 @@ export interface AuthDeps {
   authDisabled: boolean;
   verifyToken: (token: string) => Promise<Identity>;
   findAccount: (uid: string) => Promise<AppUser | undefined>;
+  /** Local test identity; absent or null = off. Removed in Phase 6. */
+  localIdentity?: LocalIdentitySettings | null;
 }
 
 const defaults: AuthDeps = {
@@ -43,6 +47,7 @@ const defaults: AuthDeps = {
     return { uid: decoded.uid, authTime: decoded.auth_time };
   },
   findAccount: (uid) => findUser(getPool(), uid),
+  localIdentity: env.localIdentity,
 };
 
 /**
@@ -60,6 +65,17 @@ export function createAuthenticate(deps: AuthDeps = defaults): RequestHandler {
     const match = /^Bearer (.+)$/.exec(req.get('authorization') ?? '');
     if (!match) {
       res.status(401).json({ error: 'missing bearer token' });
+      return;
+    }
+    if (claimsLocalIssuer(match[1])) {
+      const local = await authenticateLocal(deps.localIdentity ?? null, req, match[1], deps.findAccount);
+      if (!local) {
+        res.status(401).json({ error: 'invalid token' });
+        return;
+      }
+      req.identity = local.identity;
+      req.user = local.user;
+      next();
       return;
     }
     try {

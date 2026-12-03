@@ -11,6 +11,8 @@ import {
   findTeams,
   type DefWeekRow,
   type GameRow,
+  type InjuryRow,
+  type PlayerRow,
   type StatRow,
 } from '../model/nfl.model.js';
 
@@ -200,6 +202,58 @@ function cityOf(teamName: string | null, nickname: string | null): string {
 
 /* -------------------------------------------------------------- services */
 
+/** One stored player as the contract serves him; null when his position isn't served. */
+export function toContractPlayer(row: PlayerRow, injury: InjuryRow | undefined): ContractPlayer | null {
+  const position = mapPosition(row.position_group, row.position);
+  if (!position) return null;
+  return {
+    id: row.gsis_id,
+    name: row.display_name ?? row.gsis_id,
+    position,
+    team: row.latest_team,
+    jerseyNumber: row.jersey_number,
+    age: row.age,
+    heightIn: row.height,
+    weightLb: row.weight,
+    college: row.college_name,
+    rookieYear: row.rookie_season,
+    yearsExp: row.years_of_experience,
+    draftYear: row.draft_year,
+    draftRound: row.draft_round,
+    draftPick: row.draft_pick,
+    ...rosterDesignation(row.status, row.status_description, row.ngs_status_short_description),
+    gameStatus: injury?.report_status ?? null,
+    practiceStatus: injury?.practice_status ?? null,
+    headshotUrl: httpsUrlOrNull(row.headshot),
+  };
+}
+
+/** A team's defense as a contract player (prototype behavior; mapping doc). */
+export function toContractDefense(teamAbbr: string, teamName: string | null): ContractPlayer {
+  return {
+    id: `DEF-${teamAbbr}`,
+    name: teamName ?? teamAbbr,
+    position: 'DEF',
+    team: teamAbbr,
+    jerseyNumber: null,
+    age: null,
+    heightIn: null,
+    weightLb: null,
+    college: null,
+    rookieYear: null,
+    yearsExp: null,
+    draftYear: null,
+    draftRound: null,
+    draftPick: null,
+    rosterStatus: null,
+    rosterStatusDescription: null,
+    rosterStatusDetail: null,
+    gameStatus: null,
+    practiceStatus: null,
+    headshotUrl: null,
+  };
+}
+
 /** Fantasy-relevant players for a season + the 32 synthesized DEF rows. */
 export async function seasonPlayers(pool: Pool, season: number): Promise<ContractPlayer[]> {
   const [playerRows, injuryRows, teamRows] = await Promise.all([
@@ -209,59 +263,10 @@ export async function seasonPlayers(pool: Pool, season: number): Promise<Contrac
     findTeams(pool),
   ]);
   const injuryById = new Map(injuryRows.map((row) => [row.gsis_id, row]));
-
-  const players: ContractPlayer[] = [];
-  for (const row of playerRows) {
-    const position = mapPosition(row.position_group, row.position);
-    if (!position) continue;
-    const injury = injuryById.get(row.gsis_id);
-    players.push({
-      id: row.gsis_id,
-      name: row.display_name ?? row.gsis_id,
-      position,
-      team: row.latest_team,
-      jerseyNumber: row.jersey_number,
-      age: row.age,
-      heightIn: row.height,
-      weightLb: row.weight,
-      college: row.college_name,
-      rookieYear: row.rookie_season,
-      yearsExp: row.years_of_experience,
-      draftYear: row.draft_year,
-      draftRound: row.draft_round,
-      draftPick: row.draft_pick,
-      ...rosterDesignation(row.status, row.status_description, row.ngs_status_short_description),
-      gameStatus: injury?.report_status ?? null,
-      practiceStatus: injury?.practice_status ?? null,
-      headshotUrl: httpsUrlOrNull(row.headshot),
-    });
-  }
-  // team defenses render as list rows (prototype behavior; mapping doc)
-  for (const team of teamRows) {
-    players.push({
-      id: `DEF-${team.team_abbr}`,
-      name: team.team_name ?? team.team_abbr,
-      position: 'DEF',
-      team: team.team_abbr,
-      jerseyNumber: null,
-      age: null,
-      heightIn: null,
-      weightLb: null,
-      college: null,
-      rookieYear: null,
-      yearsExp: null,
-      draftYear: null,
-      draftRound: null,
-      draftPick: null,
-      rosterStatus: null,
-      rosterStatusDescription: null,
-      rosterStatusDetail: null,
-      gameStatus: null,
-      practiceStatus: null,
-      headshotUrl: null,
-    });
-  }
-  return players;
+  return [
+    ...playerRows.map((row) => toContractPlayer(row, injuryById.get(row.gsis_id))).filter((player) => player !== null),
+    ...teamRows.map((team) => toContractDefense(team.team_abbr, team.team_name)),
+  ];
 }
 
 /** Teams with venue/coach from their latest home game and the derived bye. */

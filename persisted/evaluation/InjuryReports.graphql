@@ -1,0 +1,6 @@
+query InjuryReports($season: Int!, $after: String, $limit: Int) {
+  injuryReports(season: $season, after: $after, limit: $limit) {
+    nextCursor
+    rows { season week gameType team playerId reportStatus practiceStatus reportPrimaryInjury practicePrimaryInjury }
+  }
+}

@@ -16,7 +16,8 @@ import {
   type StatLinePage,
 } from '../service/nfl.service.js';
 
-const PlayerRef = builder.objectRef<ContractPlayer>('Player');
+/** The contract's Player, also served by player search. */
+export const PlayerRef = builder.objectRef<ContractPlayer>('Player');
 PlayerRef.implement({
   description: 'One NFL player (or a synthesized team-defense row).',
   fields: (fieldBuilder) => ({

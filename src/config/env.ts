@@ -1,5 +1,6 @@
 /** Environment settings, read and validated once at startup (see .env.example). */
 import 'dotenv/config';
+import { readLocalIdentitySettings } from '../middleware/local-identity.js';
 import type { ServiceAccount } from 'firebase-admin/app';
 
 /** Reads a numeric variable, or the fallback when unset; throws on a non-number. */
@@ -19,6 +20,11 @@ if (production && allowArbitrary) {
 const authDisabled = process.env.AUTH_MODE === 'disabled';
 if (production && authDisabled) {
   throw new Error('AUTH_MODE=disabled must not be set in production (ADR-0015 is the production path)');
+}
+
+const evaluationOperations = process.env.EVALUATION_OPERATIONS === 'true';
+if (production && evaluationOperations) {
+  throw new Error('EVALUATION_OPERATIONS must not be set in production (planning spec ff-mcp-and-agent-spec §2.7)');
 }
 
 /** Validated settings; DATABASE_URL is read only when first needed. */
@@ -51,6 +57,10 @@ export const env = {
   /** Local development only (owner, 2026-11-17): skip the Firebase token check.
    * Startup refuses this in production; ADR-0015 remains the deployed path. */
   authDisabled,
+  /** Local test identity for the MCP server, Phases 3 to 5 only; null = off. Throws at startup when unsafe. */
+  localIdentity: readLocalIdentitySettings(process.env),
+  /** Loads the evaluation's reference reads (local only). */
+  evaluationOperations,
 
   timezone: process.env.PIPELINE_TZ ?? 'America/New_York',
   cronSchedules: (process.env.PIPELINE_CRON ?? '0 6 * * *')

@@ -41,6 +41,12 @@ enum CapabilityState {
   UNSUPPORTED
 }
 
+enum Comparison {
+  CHANGED
+  NOT_COMPARABLE
+  SAME
+}
+
 type ConnectionDiscovery {
   connection: PlatformConnection!
   freshness: ResourceFreshness!
@@ -79,6 +85,43 @@ type DefStatLine implements StatLine {
   teamPlayedFor: String!
   week: Int!
   yardsAllowed: Float
+}
+
+"""The first snapshot the changes are measured from."""
+type DepthBaseline {
+  observedAt: String!
+  slots: [DepthSlot!]!
+}
+
+"""A change that happened between two snapshots."""
+type DepthChange {
+  """Empty = not on the chart."""
+  after: [DepthSlot!]!
+
+  """Empty = not on the chart."""
+  before: [DepthSlot!]!
+  observedAt: String!
+  previousObservedAt: String!
+}
+
+type DepthCoverage {
+  firstSnapshot: String
+  lastSnapshot: String
+
+  """True when nothing is held for the start of the period."""
+  startsAfterSince: Boolean!
+
+  """Rows on his teams' charts with no player ID."""
+  unmatchedRows: Int!
+}
+
+"""One place on a depth chart; rank 1 is the starter."""
+type DepthSlot {
+  formation: String!
+  position: String!
+  rank: Int!
+  slot: Int!
+  team: String!
 }
 
 """
@@ -170,6 +213,20 @@ type Game {
   windMph: Int
 }
 
+type HistoryDepthResult {
+  """Team defenses: no such data exists."""
+  notCovered: [ID!]!
+  players: [PlayerDepthHistory!]!
+  unknownIds: [ID!]!
+}
+
+type HistoryInjuryResult {
+  """Team defenses: no such data exists."""
+  notCovered: [ID!]!
+  players: [PlayerInjuryHistory!]!
+  unknownIds: [ID!]!
+}
+
 """
 How many non-empty roster references resolved to a canonical player or team defense.
 """
@@ -214,6 +271,50 @@ type IngestLedgerEntry {
   sourceUrl: String
   startedAt: String
   status: String
+}
+
+type InjuryCoverage {
+  first: SeasonWeek
+  last: SeasonWeek
+
+  """The newest report loaded for his team."""
+  latestReport: SeasonWeek
+}
+
+"""NO_REPORT means unknown: never healthy, never unchanged."""
+enum InjuryListing {
+  LISTED
+  NOT_LISTED
+  NO_REPORT
+}
+
+"""What the previous game week said."""
+type InjurySnapshot {
+  gameStatus: String
+  listing: InjuryListing!
+  practiceStatus: String
+  primaryInjury: String
+  season: Int!
+  team: String!
+  week: Int!
+}
+
+"""One game week of a player, placed by its game date."""
+type InjuryWeek {
+  comparison: Comparison!
+  gameDate: String
+  gameStatus: String
+  gameType: String!
+  listing: InjuryListing!
+  practiceStatus: String
+  previous: InjurySnapshot
+  primaryInjury: String
+  season: Int!
+  team: String!
+
+  """True when no row of that week names his team."""
+  teamInferred: Boolean!
+  week: Int!
 }
 
 """One pipeline run (job_run)."""
@@ -494,10 +595,102 @@ type Player {
   yearsExp: Int
 }
 
+type PlayerDepthHistory {
+  baseline: DepthBaseline
+  changes: [DepthChange!]!
+  coverage: DepthCoverage!
+  name: String!
+  playerId: ID!
+}
+
+type PlayerInjuryHistory {
+  coverage: InjuryCoverage!
+  name: String!
+  playerId: ID!
+  weeks: [InjuryWeek!]!
+}
+
+enum PlayerPosition {
+  DEF
+  K
+  QB
+  RB
+  TE
+  WR
+}
+
 enum PlayerResolution {
   PLAYER
   TEAM_DEFENSE
   UNRESOLVED
+}
+
+"""Players and team defenses that match, best match first."""
+type PlayerSearchResult {
+  items: [Player!]!
+
+  """True when more matched than were returned."""
+  truncated: Boolean!
+}
+
+type PlayerStatRow {
+  name: String!
+  playerId: ID!
+  position: String!
+
+  """His team in the latest week of the range."""
+  team: String
+  values: [StatValue!]!
+
+  """Null for a total."""
+  week: Int
+
+  """Weeks with a stat row in the range."""
+  weeksPlayed: Int!
+}
+
+input PlayerStatsInput {
+  direction: SortDirection = DESC
+
+  """1 to 18; with toWeek."""
+  fromWeek: Int
+  groupBy: StatGroup!
+
+  """
+  The most recent 1 to 18 weeks that have stats; not together with fromWeek and toWeek.
+  """
+  lastWeeks: Int
+
+  """1 to 50."""
+  limit: Int = 10
+
+  """1 to 12 metrics of one kind."""
+  metrics: [StatMetric!]!
+
+  """1 to 50 IDs."""
+  playerIds: [ID!]
+  positions: [PlayerPosition!]
+
+  """Default: the current season."""
+  season: Int
+
+  """One of metrics; needed when no playerIds are given."""
+  sortBy: StatMetric
+  toWeek: Int
+}
+
+"""Regular-season stats and the weeks they cover."""
+type PlayerStatsResult {
+  """0 when the season has no loaded weeks."""
+  fromWeek: Int!
+
+  """Every game of toWeek is final."""
+  lastWeekComplete: Boolean!
+  rows: [PlayerStatRow!]!
+  season: Int!
+  toWeek: Int!
+  truncated: Boolean!
+  unknownIds: [ID!]!
 }
 
 type PlayoffRules {
@@ -534,6 +727,20 @@ type Query {
   """When each dataset the screens read was last loaded."""
   dataFreshness: DataFreshness!
 
+  """Depth-chart changes since a date, from dated snapshots."""
+  depthChartHistory(
+    """1 to 50 IDs."""
+    playerIds: [ID!]!
+
+    """YYYY-MM-DD, at most 365 days ago."""
+    since: String!
+  ): HistoryDepthResult!
+
+  """
+  Evaluation only: a team's stored depth-chart rows of a season, as they are.
+  """
+  depthChartRows(after: String, limit: Int = 1000, season: Int!, team: String!): StoredDepthPage!
+
   """Null when absent or not reachable by the viewer."""
   fantasyLeague(id: ID!): FantasyLeague
   fantasyLeagues(
@@ -547,6 +754,23 @@ type Query {
   """Every ledger piece. Operator accounts only."""
   ingestLedger: [IngestLedgerEntry!]
 
+  """
+  Injury status by game week since a date, each compared with the week before.
+  """
+  injuryHistory(
+    """Leave out unchanged weeks; unknown ones stay."""
+    changesOnly: Boolean = false
+
+    """1 to 50 IDs."""
+    playerIds: [ID!]!
+
+    """YYYY-MM-DD, at most 365 days ago."""
+    since: String!
+  ): HistoryInjuryResult!
+
+  """Evaluation only: stored injury rows of a season, as they are."""
+  injuryReports(after: String, limit: Int = 1000, season: Int!): StoredInjuryPage!
+
   """The account making this request."""
   me: User
 
@@ -559,8 +783,28 @@ type Query {
   """The viewer's platform connections, active and inactive."""
   platformConnections: [PlatformConnection!]!
 
+  """
+  Weekly stats or totals over a range of weeks, filtered, sorted and limited.
+  """
+  playerStats(input: PlayerStatsInput!): PlayerStatsResult!
+
   """Every fantasy-relevant player for a season, plus the 32 team defenses."""
   players(season: Int!): [Player!]!
+
+  """
+  Finds players and team defenses in the current season's list. Give a name, a team or a position.
+  """
+  searchPlayers(
+    """1 to 50."""
+    limit: Int = 20
+
+    """Part of a name; case and accents are ignored."""
+    name: String
+    position: PlayerPosition
+
+    """A team code, such as KC."""
+    team: String
+  ): PlayerSearchResult!
 
   """Weekly stat lines for a season, keyset-paged with a hard cap."""
   statLines(after: String, limit: Int, season: Int!): StatLinePage!
@@ -647,11 +891,26 @@ type ScoringRule {
   statKey: String!
 }
 
+type SeasonWeek {
+  season: Int!
+  week: Int!
+}
+
 enum SlotGroup {
   BENCH
   RESERVE
   STARTER
   TAXI
+}
+
+enum SortDirection {
+  ASC
+  DESC
+}
+
+enum StatGroup {
+  TOTAL
+  WEEK
 }
 
 """
@@ -670,6 +929,77 @@ interface StatLine {
 type StatLinePage {
   items: [StatLine!]!
   nextCursor: String
+}
+
+"""
+Countable stats: offense, kicking, or team defense (DEFENSE_*, *_ALLOWED).
+"""
+enum StatMetric {
+  ATTEMPTS
+  CARRIES
+  COMPLETIONS
+  DEFENSE_FUMBLE_RECOVERIES
+  DEFENSE_INTERCEPTIONS
+  DEFENSE_SACKS
+  DEFENSE_SAFETIES
+  DEFENSE_TDS
+  EXTRA_POINTS_MADE
+  FIELD_GOALS_MADE
+  FIELD_GOALS_MADE_50_PLUS
+  FIELD_GOALS_MISSED
+  FUMBLES
+  FUMBLES_LOST
+  INTERCEPTIONS_THROWN
+  PASSING_TDS
+  PASSING_YARDS
+  POINTS_ALLOWED
+  RECEIVING_TDS
+  RECEIVING_YARDS
+  RECEPTIONS
+  RUSHING_TDS
+  RUSHING_YARDS
+  SACKS_TAKEN
+  TARGETS
+  YARDS_ALLOWED
+}
+
+type StatValue {
+  metric: StatMetric!
+  value: Float
+}
+
+type StoredDepthPage {
+  nextCursor: String
+  rows: [StoredDepthRow!]!
+}
+
+type StoredDepthRow {
+  formation: String!
+
+  """YYYY-MM-DD hh:mm:ss, UTC."""
+  observedAt: String!
+  playerId: ID
+  position: String
+  rank: Int!
+  slot: Int!
+  team: String!
+}
+
+type StoredInjuryPage {
+  nextCursor: String
+  rows: [StoredInjuryRow!]!
+}
+
+type StoredInjuryRow {
+  gameType: String!
+  playerId: ID!
+  practicePrimaryInjury: String
+  practiceStatus: String
+  reportPrimaryInjury: String
+  reportStatus: String
+  season: Int!
+  team: String!
+  week: Int!
 }
 
 type TaxiRules {
