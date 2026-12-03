@@ -9,13 +9,15 @@ import { findUser, insertLogin, insertUserIfMissing, type AppUser } from '../mod
 /** Both rows or neither. Safe to call twice for the same sign-in. */
 export async function signIn(pool: Pool, identity: Identity): Promise<AppUser> {
   try {
-    return await inTransaction(pool, async (connection) => {
+    const account = await inTransaction(pool, async (connection) => {
       await insertUserIfMissing(connection, identity.uid);
       await insertLogin(connection, identity.uid, new Date(identity.authTime * 1000));
       const user = await findUser(connection, identity.uid);
       if (!user) throw new Error('account missing after it was added');
       return user;
     });
+    logEvent('account.sign_in_recorded');
+    return account;
   } catch (error) {
     // a database error carries the SQL, and so the uid: log only its number
     logEvent('account.sign_in_failed', { errno: (error as { errno?: number }).errno ?? null }, 'error');
