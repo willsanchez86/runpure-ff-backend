@@ -168,9 +168,14 @@ test('source check: no INSERT IGNORE; tables with a second unique key are never 
   }
 });
 
-test('source check: deletes only in the reconciliation and the platform cache removal (ADR-0028, ADR-0038)', () => {
+test('source check: deletes only in the reconciliation, the platform cache removal and an account\'s own watch list (ADR-0028, ADR-0038, ADR-0046)', () => {
   const deleting = sourceFiles()
     .filter(({ text }) => /\bDELETE\b[^'"`\n]*\bFROM\b/i.test(text))
     .map(({ path }) => path.replaceAll('\\', '/').split('/src/')[1]);
-  assert.deepEqual(deleting.sort(), ['modules/pipeline/service/reconcile.service.ts', 'modules/platform/model/removal.model.ts']);
+  const watchListModel = 'modules/watchlist/model/watch-list.model.ts';
+  assert.deepEqual(deleting.sort(), ['modules/pipeline/service/reconcile.service.ts', 'modules/platform/model/removal.model.ts', watchListModel]);
+  // the watch list deletes only its own rows, always limited to one account
+  const { text } = sourceFiles().find(({ path }) => path.replaceAll('\\', '/').endsWith(watchListModel))!;
+  const deletes = text.match(/\bDELETE\b[^'"`\n]*/g) ?? [];
+  assert.deepEqual(deletes, ['DELETE FROM user_watch_list WHERE user_id = ? AND id IN (?)']);
 });

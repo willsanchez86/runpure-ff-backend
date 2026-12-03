@@ -89,6 +89,7 @@ src/
   modules/
     health/                  controller, routes
     account/                 users model; `me` field
+    watchlist/               the account's watch list: one query, three mutations (ADR-0046)
     pipeline/
       model/                 ingest_ledger and job_run queries
       service/
