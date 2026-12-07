@@ -2,7 +2,6 @@
 import { builder } from '../../../graphql/builder.js';
 import { viewer } from '../../../graphql/viewer.js';
 import { getPool } from '../../../db/pool.js';
-import { LOCAL_DEV_USER } from '../../../middleware/auth.js';
 import type { AppUser } from '../model/user.model.js';
 import { signIn } from '../service/sign-in.service.js';
 
@@ -27,7 +26,6 @@ builder.mutationField('signIn', (fieldBuilder) =>
     type: User,
     nullable: false,
     description: 'Records this sign-in, creating the account on the first one.',
-    // the local bypass has no account to record
-    resolve: (_root, _args, ctx) => (ctx.user === LOCAL_DEV_USER ? ctx.user : signIn(getPool(), ctx.identity)),
+    resolve: (_root, _args, ctx) => signIn(getPool(), ctx.identity),
   }),
 );

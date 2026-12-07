@@ -3,7 +3,6 @@
  * carries the generation guard. Linking a username proves nothing about who owns it (PI-R02). */
 import type { Pool } from 'mysql2/promise';
 import { logEvent } from '../../../lib/log.js';
-import { LOCAL_DEV_USER } from '../../../middleware/auth.js';
 import type { AppUser } from '../../account/model/user.model.js';
 import { SleeperError, sleeperRequests, type SleeperClient } from '../sleeper/client.js';
 import { parseUser } from '../sleeper/validate.js';
@@ -85,11 +84,6 @@ export interface ConnectionDeps {
   now?: () => Date;
 }
 
-/** The dev bypass user (AUTH_MODE=disabled) has no users row, so it can't connect (spec §5.6). */
-function requireAccount(user: AppUser): void {
-  if (user.id === LOCAL_DEV_USER.id) throw new PlatformMutationError('ACCOUNT_REQUIRED', 'connecting a platform needs a signed-in account');
-}
-
 /** Reads a Sleeper user, turning a platform failure into PLATFORM_ERROR. */
 async function readSleeperUser(client: SleeperClient, usernameOrId: string) {
   try {
@@ -102,7 +96,6 @@ async function readSleeperUser(client: SleeperClient, usernameOrId: string) {
 
 /** Connects the viewer to a Sleeper username (spec §5.6) and runs the first import. */
 export async function connectSleeper(deps: ConnectionDeps, user: AppUser, rawUsername: string): Promise<ConnectionRecord> {
-  requireAccount(user);
   const now = deps.now ?? (() => new Date());
   // limits before any outbound call (owner, 2026-12-01): the cooldown first, claimed synchronously
   claimConnectAttempt(user.id, now().getTime());
@@ -141,7 +134,6 @@ export async function disconnectPlatform(deps: ConnectionDeps, user: AppUser, co
 
 /** Reconnects by the stable platform user ID (spec §5.6) and runs the first import; within 60 s of the last attempt, no calls. */
 export async function reconnectPlatform(deps: ConnectionDeps, user: AppUser, connectionId: number): Promise<ConnectionRecord> {
-  requireAccount(user);
   const now = deps.now ?? (() => new Date());
   const current = await findConnectionForUser(deps.pool, connectionId, user.id);
   if (!current) throw new PlatformMutationError('NOT_FOUND', 'connection not found');

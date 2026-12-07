@@ -3,7 +3,6 @@
  * the uniqueness check hold under concurrent requests. */
 import type { Pool, PoolConnection } from 'mysql2/promise';
 import { inTransaction } from '../../../db/transaction.js';
-import { LOCAL_DEV_USER } from '../../../middleware/auth.js';
 import type { AppUser } from '../../account/model/user.model.js';
 import { mapPosition } from '../../nfl/service/nfl.service.js';
 import {
@@ -99,10 +98,9 @@ function distinctIds(playerIds: readonly string[]): string[] {
   return [...new Set(playerIds)];
 }
 
-/** Runs a change under the account lock. The dev bypass user (AUTH_MODE=disabled) has no account. */
+/** Runs a change under the account lock; ACCOUNT_REQUIRED when the account's users row is gone. */
 async function changing<T>(pool: Pool, user: AppUser, work: (connection: PoolConnection) => Promise<T>): Promise<T> {
   const refusal = () => new WatchListError('ACCOUNT_REQUIRED', 'a watch list needs a signed-in account');
-  if (user.id === LOCAL_DEV_USER.id) throw refusal();
   return inTransaction(pool, async (connection) => {
     if (!(await lockAccount(connection, user.id))) throw refusal();
     return work(connection);
