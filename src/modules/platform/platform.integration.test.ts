@@ -364,8 +364,6 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     const league = (retained.data as { fantasyLeague: { access: string; settings: { freshness: { state: string } } } }).fantasyLeague;
     assert.equal(league.access, 'RETAINED');
     assert.equal(league.settings.freshness.state, 'NOT_CURRENT');
-    const dev = await graphql({ schema, source: 'mutation { connectSleeper(username: "zy_a") { id } }', contextValue: { user: { id: 'local-dev', isOperator: false } } });
-    assert.equal(dev.errors?.[0]?.extensions?.code, 'ACCOUNT_REQUIRED');
     resetConnectAttempts(); // the account connected above; the cooldown is tested separately
     const bad = await graphql({ schema, source: 'mutation { connectSleeper(username: "not valid!") { id } }', contextValue: { user: accountA } });
     assert.equal(bad.errors?.[0]?.extensions?.code, 'BAD_INPUT');

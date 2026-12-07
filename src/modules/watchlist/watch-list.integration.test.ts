@@ -13,7 +13,7 @@ import { parse, visit } from 'graphql';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { closePool, getPool } from '../../db/pool.js';
 import { createGraphQLServer } from '../../graphql/server.js';
-import { createAuthenticate, InvalidTokenError, LOCAL_DEV_USER } from '../../middleware/auth.js';
+import { createAuthenticate, InvalidTokenError } from '../../middleware/auth.js';
 import { findUser } from '../account/model/user.model.js';
 import { RELINK_STEPS, findDataset } from '../pipeline/service/datasets.js';
 import { loadPiece } from '../pipeline/service/load.service.js';
@@ -73,7 +73,6 @@ describe('watch list', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABAS
 
   before(async () => {
     const authenticate = createAuthenticate({
-      authDisabled: false,
       verifyToken: (token) => (token.startsWith('zw-') ? Promise.resolve({ uid: token, authTime: 1 }) : Promise.reject(new InvalidTokenError())),
       findAccount: (uid) => findUser(getPool(), uid),
     });
@@ -232,15 +231,14 @@ describe('watch list', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABAS
     assert.equal(Number(rows[0]!.n), 0);
   });
 
-  test('WL-8: the sign-in bypass account reads an empty list and cannot write', async () => {
+  test('WL-8: an account removed while its token is still valid reads an empty list and cannot write', async () => {
     const pool = getPool();
-    assert.deepEqual(await watchList(pool, LOCAL_DEV_USER), []);
+    const gone = { id: 'zw-gone', isOperator: false };
+    assert.deepEqual(await watchList(pool, gone), []);
     const refusal = (error: unknown): boolean => error instanceof WatchListError && error.code === 'ACCOUNT_REQUIRED';
-    await assert.rejects(addToWatchList(pool, LOCAL_DEV_USER, [QUARTERBACK]), refusal);
-    await assert.rejects(removeFromWatchList(pool, LOCAL_DEV_USER, [QUARTERBACK]), refusal);
-    await assert.rejects(clearWatchList(pool, LOCAL_DEV_USER), refusal);
-    // an account removed while its token is still valid
-    await assert.rejects(addToWatchList(pool, { id: 'zw-gone', isOperator: false }, [QUARTERBACK]), refusal);
+    await assert.rejects(addToWatchList(pool, gone, [QUARTERBACK]), refusal);
+    await assert.rejects(removeFromWatchList(pool, gone, [QUARTERBACK]), refusal);
+    await assert.rejects(clearWatchList(pool, gone), refusal);
   });
 
   test('WL-9: only registered operations run; the query and the three mutations are registered', async () => {

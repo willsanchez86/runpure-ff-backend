@@ -41,7 +41,6 @@ describe('sign-in', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABASE_U
     const app = express();
     const yoga = createGraphQLServer({ allowArbitraryOperations: true });
     const authenticate = createAuthenticate({
-      authDisabled: false,
       verifyToken: (token) => (token.startsWith('zz-') ? Promise.resolve({ uid: token, authTime: AUTH_TIME }) : Promise.reject(new InvalidTokenError())),
       findAccount: (uid) => findUser(getPool(), uid),
     });
