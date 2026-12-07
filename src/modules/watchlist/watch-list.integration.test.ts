@@ -13,7 +13,7 @@ import { parse, visit } from 'graphql';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { closePool, getPool } from '../../db/pool.js';
 import { createGraphQLServer } from '../../graphql/server.js';
-import { createAuthenticate, LOCAL_DEV_USER } from '../../middleware/auth.js';
+import { createAuthenticate, InvalidTokenError, LOCAL_DEV_USER } from '../../middleware/auth.js';
 import { findUser } from '../account/model/user.model.js';
 import { RELINK_STEPS, findDataset } from '../pipeline/service/datasets.js';
 import { loadPiece } from '../pipeline/service/load.service.js';
@@ -74,7 +74,7 @@ describe('watch list', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABAS
   before(async () => {
     const authenticate = createAuthenticate({
       authDisabled: false,
-      verifyToken: (token) => (token.startsWith('zw-') ? Promise.resolve({ uid: token, authTime: 1 }) : Promise.reject(new Error('bad'))),
+      verifyToken: (token) => (token.startsWith('zw-') ? Promise.resolve({ uid: token, authTime: 1 }) : Promise.reject(new InvalidTokenError())),
       findAccount: (uid) => findUser(getPool(), uid),
     });
     const app = express();

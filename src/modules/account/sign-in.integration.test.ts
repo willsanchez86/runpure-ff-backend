@@ -10,7 +10,7 @@ import type { Server } from 'node:http';
 import express, { type Request, type Response } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { createGraphQLServer } from '../../graphql/server.js';
-import { createAuthenticate } from '../../middleware/auth.js';
+import { createAuthenticate, InvalidTokenError } from '../../middleware/auth.js';
 import { closePool, getPool } from '../../db/pool.js';
 import { findUser } from './model/user.model.js';
 import { signIn } from './service/sign-in.service.js';
@@ -42,7 +42,7 @@ describe('sign-in', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABASE_U
     const yoga = createGraphQLServer({ allowArbitraryOperations: true });
     const authenticate = createAuthenticate({
       authDisabled: false,
-      verifyToken: (token) => (token.startsWith('zz-') ? Promise.resolve({ uid: token, authTime: AUTH_TIME }) : Promise.reject(new Error('bad'))),
+      verifyToken: (token) => (token.startsWith('zz-') ? Promise.resolve({ uid: token, authTime: AUTH_TIME }) : Promise.reject(new InvalidTokenError())),
       findAccount: (uid) => findUser(getPool(), uid),
     });
     app.use(yoga.graphqlEndpoint, authenticate, async (req: Request, res: Response) => {
