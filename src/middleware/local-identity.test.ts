@@ -7,7 +7,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express, { type Request, type Response } from 'express';
 import type { AppUser } from '../modules/account/model/user.model.js';
-import { createAuthenticate } from './auth.js';
+import { createAuthenticate, InvalidTokenError } from './auth.js';
 import { authenticateLocal, readLocalIdentitySettings, verifyLocalToken, LOCAL_AUDIENCE, LOCAL_ISSUER } from './local-identity.js';
 
 const SECRET = 'test-only-secret-0123456789-abcdefghij';
@@ -37,7 +37,7 @@ function mount(app: express.Express, path: string, settings: typeof SETTINGS | n
     authDisabled: false,
     verifyToken: (given) => {
       firebaseChecks += 1;
-      return given === 'firebase-ok' ? Promise.resolve({ uid: 'zv-owner', authTime: 1 }) : Promise.reject(new Error('bad'));
+      return given === 'firebase-ok' ? Promise.resolve({ uid: 'zv-owner', authTime: 1 }) : Promise.reject(new InvalidTokenError());
     },
     findAccount: (uid) => Promise.resolve(ACCOUNTS[uid]),
     localIdentity: settings,
