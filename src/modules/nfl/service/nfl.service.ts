@@ -75,7 +75,7 @@ export interface ContractTeam {
 export interface ContractGame {
   id: string;
   season: number;
-  phase: 'PRE' | 'REG' | 'POST';
+  phase: 'REG' | 'POST';
   week: number;
   kickoff: string;
   homeTeam: string;

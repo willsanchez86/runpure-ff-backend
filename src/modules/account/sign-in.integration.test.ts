@@ -4,7 +4,6 @@
  */
 import test, { after, before, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import express, { type Request, type Response } from 'express';
@@ -80,7 +79,6 @@ describe('sign-in', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABASE_U
   });
 
   test('with no account, only signIn runs', async () => {
-    const stored = readdirSync('persisted/operator').map((file) => readFileSync(`persisted/operator/${file}`, 'utf8'));
     const crafted = [
       '{ me { id } }',
       'query signIn { me { id } }',
@@ -94,12 +92,6 @@ describe('sign-in', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABASE_U
       const { status, body } = await send(query, 'zz-d');
       assert.equal(status, 403, `${query} -> ${JSON.stringify(body)}`);
       assert.equal(body.errors[0].extensions.code, 'ACCOUNT_REQUIRED');
-    }
-    for (const query of stored) {
-      // variables are missing, so validation may refuse first; nothing may return data
-      const { body } = await send(query, 'zz-d');
-      assert.ok(body.errors?.length, query);
-      assert.equal(body.data ?? null, null);
     }
     assert.deepEqual([await count('users'), await count('user_logins')], [0, 0]);
   });

@@ -1,7 +1,6 @@
 /** One pipeline run: ledger, piece-by-piece upsert load, retries, re-linking (ADR-0006, ADR-0024, ADR-0028). */
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../../../db/pool.js';
-import { env } from '../../../config/env.js';
 import {
   findLedger,
   finishJobRun,
@@ -12,7 +11,7 @@ import {
 } from '../model/pipeline.model.js';
 import { RELINK_STEPS, UNLINKED_COUNTS, datasets } from './datasets.js';
 import { loadPiece } from './load.service.js';
-import { DownloadError, headSource, openCsv, sourceUrl } from './nflverse.service.js';
+import { headSource, openCsv, sourceUrl } from './nflverse.service.js';
 import { seasonsToLoad, type SeasonRange } from './season.js';
 import { loadParentKeys, prepareRecords } from './validate.service.js';
 
@@ -75,8 +74,9 @@ export async function relinkAndCount(pool: Pool, summary: Pick<RunSummary, 'deta
 /**
  * One pipeline run: record a job_run, then for every selected dataset x season: check the source
  * version, skip if unchanged, otherwise stream it into MySQL by upsert, marking the ledger row
- * loaded in the same transaction. A download that breaks mid-stream re-runs the piece, up to
- * FETCH_ATTEMPTS tries. A failed piece is recorded and the run goes on; the next run retries it.
+ * loaded in the same transaction. Requests are retried only until their response headers arrive; a
+ * download that breaks mid-stream fails the piece (ETL spec §4.2). A failed piece is recorded and the
+ * run goes on; the next run retries it.
  * Runs are not coordinated: loads are idempotent, and overlapping runs are an accepted risk (ADR-0006).
  */
 export async function runPipeline(opts: RunOptions): Promise<RunSummary> {
@@ -124,33 +124,26 @@ export async function runPipeline(opts: RunOptions): Promise<RunSummary> {
         const previousRows = previous?.status === 'loaded' ? previous.rows_loaded : null;
         await upsertLedger(pool, { ...base, status: 'downloading' });
 
-        // A download that breaks while rows are streaming is started over, within FETCH_ATTEMPTS tries.
-        for (let attempt = 1; ; attempt++) {
-          try {
-            const raw = await openCsv(url, def.gzip, noteRetry);
-            // Validate the header (blocks on mismatch), then drop, dedupe and exclude rows (§8, §7.2.3, ADR-0024).
-            const { records, stats } = await prepareRecords(def, raw, await loadParentKeys(pool, def));
-            // loadPiece marks the ledger row loaded inside the publishing transaction.
-            const report = await loadPiece(pool, def, season, records, previousRows, base, RELINK_STEPS);
+        // Retries stop once the body is streaming: a break mid-download fails the piece, and the
+        // next run retries it (ETL spec §4.2).
+        const raw = await openCsv(url, def.gzip, noteRetry);
+        // Validate the header (blocks on mismatch), then drop, dedupe and exclude rows (§8, §7.2.3, ADR-0024).
+        const { records, stats } = await prepareRecords(def, raw, await loadParentKeys(pool, def));
+        // loadPiece marks the ledger row loaded inside the publishing transaction.
+        const report = await loadPiece(pool, def, season, records, previousRows, base, RELINK_STEPS);
 
-            summary.loaded++;
-            let detail = `${label}: loaded ${report.rows} rows`;
-            if (stats.dropped) detail += `, dropped ${stats.dropped} (empty key)`;
-            if (stats.deduped) detail += `, deduped ${stats.deduped}`;
-            if (stats.excluded) detail += `, excluded ${stats.excluded} (${def.requireParent?.column} not in ${def.requireParent?.table})`;
-            summary.details.push(detail);
-            summary.details.push(...report.notes.map((note) => `${label}: ${note}`));
-            summary.warnings.push(...report.warnings.map((warning) => `${label}: ${warning}`));
-            if (stats.dedupedNoTiebreaker) {
-              summary.warnings.push(
-                `${label}: ${stats.dedupedNoTiebreaker} duplicate key(s) kept by file order (no date_modified)`,
-              );
-            }
-            break;
-          } catch (err) {
-            if (!(err instanceof DownloadError) || attempt >= env.fetchAttempts) throw err;
-            noteRetry(`attempt ${attempt} of ${env.fetchAttempts} broke mid-stream, starting the piece over: ${err.message}`);
-          }
+        summary.loaded++;
+        let detail = `${label}: loaded ${report.rows} rows`;
+        if (stats.dropped) detail += `, dropped ${stats.dropped} (empty key)`;
+        if (stats.deduped) detail += `, deduped ${stats.deduped}`;
+        if (stats.excluded) detail += `, excluded ${stats.excluded} (${def.requireParent?.column} not in ${def.requireParent?.table})`;
+        summary.details.push(detail);
+        summary.details.push(...report.notes.map((note) => `${label}: ${note}`));
+        summary.warnings.push(...report.warnings.map((warning) => `${label}: ${warning}`));
+        if (stats.dedupedNoTiebreaker) {
+          summary.warnings.push(
+            `${label}: ${stats.dedupedNoTiebreaker} duplicate key(s) kept by file order (no date_modified)`,
+          );
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

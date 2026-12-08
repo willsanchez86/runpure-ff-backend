@@ -192,7 +192,8 @@ function upsertSql(def: DatasetDef, table: string, staging: string, targetColumn
 /**
  * Streams records into a session-scoped TEMPORARY staging table shaped like the target, plus the
  * dataset's `stageOnly` columns, and returns the row count. A failure of the record stream itself
- * (a stalled or broken download) is rethrown as a DownloadError so the caller can retry the piece.
+ * (a stalled or broken download) is rethrown as a DownloadError; the piece fails and the next run
+ * retries it (ETL spec §4.2).
  */
 export async function stageRecords(
   conn: PoolConnection,
