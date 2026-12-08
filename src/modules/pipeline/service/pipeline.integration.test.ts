@@ -1,7 +1,7 @@
 /**
  * Integration tests for the load path against an isolated MySQL schema (ADR-0006 "Confirmation";
  * ADR-0022 to ADR-0029; ETL spec §5.3, §8). Gated on TEST_DATABASE_URL (a runpure_test schema with
- * sql/0001-0015 applied); skipped when unset so unit-only runs need no database. Covers idempotent
+ * every file in sql/ applied); skipped when unset so unit-only runs need no database. Covers idempotent
  * upserts, crash-safety, rollback, the ledger committing with the data, publish retries, foreign
  * keys, provider-ID mapping, roster exclusion, re-linking, kept seasons and the reconciliation.
  */

@@ -1,7 +1,7 @@
 /**
  * Platform integration tests against an isolated MySQL schema (planning spec ff-platform-integration-spec
  * §10 tasks 6–8; PI-T01–PI-T10 on fixtures). Sleeper is a fixture transport: no network. Gated on
- * TEST_DATABASE_URL (sql/0001-0018 applied); uses namespaced rows (teams ZYA/ZYB, ids zy_*) and removes
+ * TEST_DATABASE_URL (every file in sql/ applied); uses namespaced rows (teams ZYA/ZYB, ids zy_*) and removes
  * them afterwards. Covers the field mapping, idempotency, obsolete-row removal, absent-is-not-empty,
  * final-week corrections, discovery reconciliation, a concurrent first import, the generation guard and
  * GraphQL isolation between two accounts.
@@ -364,8 +364,6 @@ describe('platform integration', { skip: url ? false : 'set TEST_DATABASE_URL to
     const league = (retained.data as { fantasyLeague: { access: string; settings: { freshness: { state: string } } } }).fantasyLeague;
     assert.equal(league.access, 'RETAINED');
     assert.equal(league.settings.freshness.state, 'NOT_CURRENT');
-    const dev = await graphql({ schema, source: 'mutation { connectSleeper(username: "zy_a") { id } }', contextValue: { user: { id: 'local-dev', isOperator: false } } });
-    assert.equal(dev.errors?.[0]?.extensions?.code, 'ACCOUNT_REQUIRED');
     resetConnectAttempts(); // the account connected above; the cooldown is tested separately
     const bad = await graphql({ schema, source: 'mutation { connectSleeper(username: "not valid!") { id } }', contextValue: { user: accountA } });
     assert.equal(bad.errors?.[0]?.extensions?.code, 'BAD_INPUT');

@@ -1,5 +1,5 @@
 /**
- * Schema check: the database built from sql/0001-0018 has the structure the decisions require
+ * Schema check: the database built from every file in sql/ has the structure the decisions require
  * (ADR-0022 to ADR-0029, ADR-0031, ADR-0038; schema principles review R1, R3, R9, R23, R40, R42, R44, R46;
  * platform integration spec §2 and §10 task 3) and every column the
  * dataset registry writes exists. Gated on TEST_DATABASE_URL, like the load integration tests.

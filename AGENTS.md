@@ -6,3 +6,5 @@
 4. Never commit with `--no-verify`. Never push to `main`; open a pull request.
 5. Comments (owner, 2026-11-17): a JSDoc comment on every exported function, type and constant (what it does, plus any constraint a caller must know); one header comment per module naming the spec section or ADR it implements; short inline comments describing the logic throughout — clear and concise, never excessive. `npm run lint` checks the JSDoc.
 6. Names and conditionals (owner, 2026-11-17): descriptive identifiers — no single-letter variables, parameters or properties (exceptions: `_`-prefixed deliberate discards; the DOM's own attribute names). Explain an abbreviated or non-obvious name once, where it is declared; prefer a rename over a comment. Guard clauses (early returns) are the preferred conditional style.
+7. Review the README's Project Status section whenever a milestone closes, a material capability is implemented or verified, a significant limitation is discovered or resolved, or deployment or release status changes.
+8. Work in the main checkout. Never create a Git worktree unless the owner asks (owner, 2026-12-07).
