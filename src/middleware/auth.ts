@@ -14,7 +14,6 @@ import { authenticateLocal, claimsLocalIssuer, type LocalIdentitySettings } from
  * Where the values come from depends on how the request got in:
  * - Firebase token: `uid` and `authTime` are the token's `uid` and `auth_time` claims.
  * - Local test token: `uid` is the configured test account, `authTime` is the token's `iat`.
- * - AUTH_MODE=disabled: `uid` is `'local-dev'`, `authTime` is 0.
  */
 export interface Identity {
   /** Firebase UID: the same id across sessions and sign-in providers. The users table's `user_id`. */
@@ -33,21 +32,13 @@ declare global {
       /** Set on every request the middleware lets through. */
       identity?: Identity;
       /**
-       * The caller's account: the users row for `identity.uid`, or LOCAL_DEV_USER under AUTH_MODE=disabled.
-       * Undefined when the caller has a valid token but no users row yet; the account gate then allows
+       * The caller's account: the users row for `identity.uid`. Undefined when the caller has a valid token but no users row yet; the account gate then allows
        * only signIn (src/graphql/account-gate.ts).
        */
       user?: AppUser;
     }
   }
 }
-
-/**
- * The user every request becomes under AUTH_MODE=disabled. It has no users row. Services that write
- * per-user data (watch list, platform connections) refuse it with ACCOUNT_REQUIRED; signIn returns it
- * without writing.
- */
-export const LOCAL_DEV_USER: AppUser = { id: 'local-dev', isOperator: true };
 
 /**
  * Thrown by `AuthDeps.verifyToken` when the token is bad: malformed, wrongly signed, expired or revoked.
@@ -87,8 +78,6 @@ export function isFirebaseTokenRejection(error: unknown): boolean {
 
 /** The middleware's dependencies. Production uses `defaults` below; tests pass their own. */
 export interface AuthDeps {
-  /** True under AUTH_MODE=disabled: every request becomes LOCAL_DEV_USER without a token. */
-  authDisabled: boolean;
   /** Checks a Firebase ID token and returns who it names. Rejects with InvalidTokenError when the token is bad. */
   verifyToken: (token: string) => Promise<Identity>;
   /** Returns the account for a UID, or undefined when there is no users row. */
@@ -99,7 +88,6 @@ export interface AuthDeps {
 
 /** Production dependencies: Firebase Admin SDK and the database pool. */
 const defaults: AuthDeps = {
-  authDisabled: env.authDisabled,
   verifyToken: async (token) => {
     // Starts the Firebase app on the first call. The key comes from FIREBASE_SERVICE_ACCOUNT (ADR-0015);
     // a missing or malformed key throws here, outside the try below, so it is not turned into InvalidTokenError.
@@ -138,14 +126,6 @@ const defaults: AuthDeps = {
  */
 export function createAuthenticate(deps: AuthDeps = defaults): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
-    // AUTH_MODE=disabled: no token is read; every request is LOCAL_DEV_USER.
-    if (deps.authDisabled) {
-      req.identity = { uid: LOCAL_DEV_USER.id, authTime: 0 };
-      req.user = LOCAL_DEV_USER;
-      next();
-      return;
-    }
-
     // Matches "Bearer <token>" exactly (case-sensitive scheme, one space); the token is everything after it.
     const bearerMatch = /^Bearer (.+)$/.exec(req.get('authorization') ?? '');
     if (!bearerMatch) {

@@ -34,7 +34,6 @@ let firebaseChecks = 0;
 /** A host whose /whoami answers with the account the middleware chose. */
 function mount(app: express.Express, path: string, settings: typeof SETTINGS | null): void {
   app.use(path, createAuthenticate({
-    authDisabled: false,
     verifyToken: (given) => {
       firebaseChecks += 1;
       return given === 'firebase-ok' ? Promise.resolve({ uid: 'zv-owner', authTime: 1 }) : Promise.reject(new InvalidTokenError());
@@ -114,7 +113,7 @@ test('unsafe settings stop the server from starting; off is the default', () => 
   assert.equal(readLocalIdentitySettings({}), null);
   assert.equal(readLocalIdentitySettings({ ...safe, LOCAL_MCP_IDENTITY: '1' }), null);
   assert.deepEqual(readLocalIdentitySettings(safe), SETTINGS);
-  for (const unsafe of [{ NODE_ENV: 'production' }, { AUTH_MODE: 'disabled' }, { LOCAL_MCP_SECRET: 'short' }, { LOCAL_MCP_SECRET: undefined }, { LOCAL_MCP_TEST_USER: '' }]) {
+  for (const unsafe of [{ NODE_ENV: 'production' }, { LOCAL_MCP_SECRET: 'short' }, { LOCAL_MCP_SECRET: undefined }, { LOCAL_MCP_TEST_USER: '' }]) {
     assert.throws(() => readLocalIdentitySettings({ ...safe, ...unsafe }), JSON.stringify(unsafe));
   }
 });

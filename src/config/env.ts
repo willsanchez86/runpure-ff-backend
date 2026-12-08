@@ -17,10 +17,19 @@ const allowArbitrary = process.env.GRAPHQL_ALLOW_ARBITRARY === 'true';
 if (production && allowArbitrary) {
   throw new Error('GRAPHQL_ALLOW_ARBITRARY must not be set in production (ADR-0017 item 9)');
 }
-const authDisabled = process.env.AUTH_MODE === 'disabled';
-if (production && authDisabled) {
-  throw new Error('AUTH_MODE=disabled must not be set in production (ADR-0015 is the production path)');
+
+/**
+ * Throws when FIREBASE_AUTH_EMULATOR_HOST is set in production (accounts spec §4.4). With it set,
+ * firebase-admin sends token checks to the Auth emulator and accepts tokens with no signature.
+ *
+ * @param source - The environment to check.
+ */
+export function refuseAuthEmulatorInProduction(source: NodeJS.ProcessEnv): void {
+  if (source.NODE_ENV !== 'production') return;
+  if (!source.FIREBASE_AUTH_EMULATOR_HOST) return;
+  throw new Error('FIREBASE_AUTH_EMULATOR_HOST must not be set in production (accounts spec §4.4)');
 }
+refuseAuthEmulatorInProduction(process.env);
 
 const evaluationOperations = process.env.EVALUATION_OPERATIONS === 'true';
 if (production && evaluationOperations) {
@@ -54,9 +63,6 @@ export const env = {
   rateLimitPerMinute: num('RATE_LIMIT_PER_MINUTE', 300),
   /** Local development only; see .env.example. */
   allowArbitraryOperations: allowArbitrary,
-  /** Local development only (owner, 2026-11-17): skip the Firebase token check.
-   * Startup refuses this in production; ADR-0015 remains the deployed path. */
-  authDisabled,
   /** Local test identity for the MCP server, Phases 3 to 5 only; null = off. Throws at startup when unsafe. */
   localIdentity: readLocalIdentitySettings(process.env),
   /** Loads the evaluation's reference reads (local only). */

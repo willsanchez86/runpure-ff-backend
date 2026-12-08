@@ -30,7 +30,7 @@ const findAccount: AuthDeps['findAccount'] = (uid) => {
 
 before(async () => {
   const app = express();
-  app.use('/whoami', createAuthenticate({ authDisabled: false, verifyToken, findAccount, localIdentity: null }), (req: Request, res: Response) => {
+  app.use('/whoami', createAuthenticate({ verifyToken, findAccount, localIdentity: null }), (req: Request, res: Response) => {
     res.json({ user: req.user?.id ?? null });
   });
   app.use(errorHandler);

@@ -28,7 +28,6 @@ export interface LocalIdentitySettings {
 export function readLocalIdentitySettings(source: NodeJS.ProcessEnv): LocalIdentitySettings | null {
   if (source.LOCAL_MCP_IDENTITY !== 'true') return null;
   if (source.NODE_ENV === 'production') throw new Error('LOCAL_MCP_IDENTITY must not be set in production');
-  if (source.AUTH_MODE === 'disabled') throw new Error('LOCAL_MCP_IDENTITY and AUTH_MODE=disabled must not be used together');
   const secret = source.LOCAL_MCP_SECRET ?? '';
   const testUserId = source.LOCAL_MCP_TEST_USER ?? '';
   if (Buffer.byteLength(secret) < MIN_SECRET_BYTES) throw new Error(`LOCAL_MCP_SECRET must be at least ${String(MIN_SECRET_BYTES)} bytes`);
