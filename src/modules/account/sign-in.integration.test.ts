@@ -124,7 +124,7 @@ describe('sign-in', { skip: onTestDb ? false : 'set DATABASE_URL=TEST_DATABASE_U
     } finally {
       Object.assign(console, original);
     }
-    assert.ok(lines.some((line) => line.includes('account.sign_in_failed')), lines.join('|'));
+    assert.ok(lines.some((line) => line.includes('Sign-in could not be recorded')), lines.join('|'));
     assert.ok(!lines.some((line) => line.includes(uid)), 'the log must not hold the uid');
     assert.equal(await count('users'), 0);
   });

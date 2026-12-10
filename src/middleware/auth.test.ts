@@ -19,8 +19,12 @@ const verifyToken: AuthDeps['verifyToken'] = (token) => {
   verifyCalls += 1;
   if (token === 'good' || token === 'good-lookup-fails') return Promise.resolve({ uid: token, authTime: 1 });
   if (token === 'server-down') return Promise.reject(new Error('FIREBASE_SERVICE_ACCOUNT is missing or is not valid JSON'));
+  if (token === 'expired-secret-token') return Promise.reject(new InvalidTokenError(new Error('Firebase ID token has expired.')));
   return Promise.reject(new InvalidTokenError());
 };
+
+/** What the middleware wrote with console.warn during the last call(). */
+let warnings: string[] = [];
 
 /** The account lookup: one account, one lookup that fails like a database outage. */
 const findAccount: AuthDeps['findAccount'] = (uid) => {
@@ -40,15 +44,17 @@ before(async () => {
 });
 after(() => void server.close());
 
-/** Calls /whoami with an optional Authorization header, keeping the console quiet while the 500 is logged. */
+/** Calls /whoami with an optional Authorization header, keeping the console quiet and collecting its warnings. */
 async function call(authorization?: string): Promise<{ status: number; body: unknown }> {
-  const original = console.error;
+  const original = { error: console.error, warn: console.warn };
+  warnings = [];
   console.error = () => undefined;
+  console.warn = (...parts: unknown[]) => void warnings.push(parts.map(String).join(' '));
   try {
     const res = await fetch(base, { headers: authorization ? { authorization } : {} });
     return { status: res.status, body: await res.json() };
   } finally {
-    console.error = original;
+    Object.assign(console, original);
   }
 }
 
@@ -66,6 +72,16 @@ test('no header, another scheme or an empty Bearer is 401 and never reaches the 
 
 test('a bad token is 401 with the same body whatever the reason', async () => {
   assert.deepEqual(await call('Bearer forged'), { status: 401, body: { error: 'invalid token' } });
+});
+
+test("a refused token logs Firebase's reason, never the token", async () => {
+  assert.deepEqual(await call('Bearer expired-secret-token'), { status: 401, body: { error: 'invalid token' } });
+  assert.deepEqual(warnings, ['Token refused: Firebase ID token has expired.']);
+});
+
+test('a missing token logs the method and path', async () => {
+  await call();
+  assert.deepEqual(warnings, ['Missing bearer token: GET /whoami']);
 });
 
 test('a verifier that cannot run is 500, not 401, and the body says nothing about why', async () => {
