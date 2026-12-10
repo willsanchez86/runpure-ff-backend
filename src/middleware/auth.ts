@@ -45,9 +45,13 @@ declare global {
  * The middleware answers 401 for this error and 500 for any other.
  */
 export class InvalidTokenError extends Error {
-  /** Builds the error with the fixed message `'invalid token'`. */
-  constructor() {
-    super('invalid token');
+  /**
+   * Builds the error with the fixed message `'invalid token'`.
+   *
+   * @param cause - Firebase's own error, whose message the middleware logs to say why the token was refused.
+   */
+  constructor(cause?: unknown) {
+    super('invalid token', { cause });
     this.name = 'InvalidTokenError';
   }
 }
@@ -100,7 +104,7 @@ const defaults: AuthDeps = {
       return { uid: decoded.uid, authTime: decoded.auth_time };
     } catch (error) {
       // A bad token becomes InvalidTokenError; any other error is passed on unchanged.
-      if (isFirebaseTokenRejection(error)) throw new InvalidTokenError();
+      if (isFirebaseTokenRejection(error)) throw new InvalidTokenError(error);
       throw error;
     }
   },
@@ -129,6 +133,7 @@ export function createAuthenticate(deps: AuthDeps = defaults): RequestHandler {
     // Matches "Bearer <token>" exactly (case-sensitive scheme, one space); the token is everything after it.
     const bearerMatch = /^Bearer (.+)$/.exec(req.get('authorization') ?? '');
     if (!bearerMatch) {
+      console.warn(`Missing bearer token: ${req.method} ${req.originalUrl}`);
       res.status(401).json({ error: 'missing bearer token' });
       return;
     }
@@ -140,6 +145,7 @@ export function createAuthenticate(deps: AuthDeps = defaults): RequestHandler {
     if (claimsLocalIssuer(token)) {
       const local = await authenticateLocal(deps.localIdentity ?? null, req, token, deps.findAccount);
       if (!local) {
+        console.warn('Local test token refused: off, not from this machine, bad signature or claims, or no usable account');
         res.status(401).json({ error: 'invalid token' });
         return;
       }
@@ -155,6 +161,8 @@ export function createAuthenticate(deps: AuthDeps = defaults): RequestHandler {
       req.identity = await deps.verifyToken(token);
     } catch (error) {
       if (error instanceof InvalidTokenError) {
+        // Firebase's message says why (expired, wrong project, bad signature); it never quotes the token.
+        console.warn('Token refused:', error.cause instanceof Error ? error.cause.message : 'no reason given');
         res.status(401).json({ error: 'invalid token' });
         return;
       }
